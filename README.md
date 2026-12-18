@@ -108,6 +108,9 @@ MR1_DEMO=1 build/plugin/MR1_artefacts/Release/Standalone/MR-1.app/Contents/MacOS
 5. Fit the shell's tongue into the frame and screw them together from below (M3 × 12).
 6. Stick on the feet, plug in the USB-C, flash the firmware (below).
 
+> **Not test-printed yet:** the built-in risers and the two windows in the back wall are new. They pass the
+> collision checks in the CAD script, but nobody has printed this version of the shell.
+
 The back wall has a slot for the USB-C and two windows beside it, so the board's BOOT and RESET
 buttons are free and you can press them from behind.
 
@@ -174,5 +177,7 @@ screen. Audio passes through untouched. macOS / Linux only for now.
   anything under them.
 - The plugin is built with [JUCE](https://juce.com), which comes under its own license (AGPLv3, or a
   JUCE licence). If you share a plugin you built, JUCE's terms apply to it too.
+
+Designed by studiobehr, built together with [Claude](https://claude.com/claude-code).
 
 Copyright studiobehr.
