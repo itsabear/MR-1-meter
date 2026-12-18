@@ -43,7 +43,7 @@ if(MR1_BUILD_TESTS)
   target_link_libraries(mr_touch_tests PRIVATE mr_render)
   add_test(NAME touch COMMAND mr_touch_tests)
   add_executable(mr_pet_tests tests/test_pet.c)
-  target_link_libraries(mr_pet_tests PRIVATE mr_render)
+  target_link_libraries(mr_pet_tests PRIVATE mr_render mr_dsp)
   add_test(NAME pet COMMAND mr_pet_tests)
   foreach(t mr_tests mr_link_tests mr_wire_tests mr_touch_tests mr_pet_tests)   # the tests are asserts: keep them on in Release
     target_compile_options(${t} PRIVATE -UNDEBUG)

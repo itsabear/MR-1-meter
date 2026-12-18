@@ -200,7 +200,7 @@ static void toucher(void* arg)
             else if (ev[i].ev == MR_EV_PUSH) pe.what = g.y < g.y0 ? MR_PET_SWIPE_UP : MR_PET_SWIPE_DOWN;
             if (pe.what != -2) xQueueSend(pet_q, &pe, 0);   // HOLD, RESET, the knob: nothing on Pip
         }
-        vTaskDelay(pdMS_TO_TICKS(20));
+        vTaskDelay(pdMS_TO_TICKS(10));   // as fast as the chip reports
     }
 }
 
@@ -231,7 +231,7 @@ static void pet_save(const mr_pet_t* p)
 
 void app_main(void)
 {
-    pet_q = xQueueCreate(64, sizeof(pet_ev_t));   // finger samples at 50 a second, drained every frame
+    pet_q = xQueueCreate(64, sizeof(pet_ev_t));   // finger samples at 100 a second, drained every frame
     bsp_display_config_t cfg = {0};
     esp_lcd_panel_io_handle_t io;
     ESP_ERROR_CHECK(bsp_display_new(&cfg, &panel, &io));

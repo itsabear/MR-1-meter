@@ -10,7 +10,9 @@
  * HAPPY falls slowly (faster when hungry), ENERGY falls awake and comes back asleep (light off),
  * CLEAN falls and messes appear. It grows: baby, kid (day 2), teen (day 7), adult (day 14).
  *
- * Touch: a slow stroke over Pip is petting (it purrs and shivers); a fast slap or a hard press is a hit.
+ * Music cheers it up, to a point. Light off: it sleeps if it is tired; rested, it wakes by itself.
+ *
+ * Touch: rubbing or stroking Pip is petting (it purrs and shivers); a quick slap or a hard press is a hit.
  * BOND (-1..1) is how much Pip likes you: petting and care raise it, hits and neglect lower it. A wary
  * Pip flinches from pats, won't take a berry from you or play; a fond one greets you. Named on hatching.
  */
@@ -74,7 +76,11 @@ typedef struct {
     uint8_t  f_down, f_body, f_stroke, swallow;   /* f_body: landed on or near Pip; swallow: the gesture this touch makes is used up */
     uint8_t  f_land, f_in;    /* landed right on Pip; went over Pip at some point */
     uint32_t f_t0, f_ms;
-    float    f_x, f_y, f_path, f_peak, soft, soft_n, stroke_s;
+    float    f_x, f_y, f_y0, f_path, f_peak, soft, soft_n, stroke_s;
+    float    f_speed;         /* px a second, over the last 25 ms or so */
+    uint8_t  f_hurt;          /* this touch already hurt */
+    float    lean, press;     /* towards the hand -1..1; a hand on it 0..1 */
+    float    hit_dir;         /* the way a hit throws it */
     float    purr_t, hit_t, note_t;
     char     note[28];        /* a line Pip says right now (a refusal, a greeting), over the usual ones */
     uint8_t  note_col;
@@ -103,7 +109,8 @@ enum { MR_MOOD_OK, MR_MOOD_DANCE, MR_MOOD_EAT, MR_MOOD_HUNGRY, MR_MOOD_SICK, MR_
 
 /* speech: two lines (the second may be ""); returns the colour (0 white, 1 orange, 2 red, 3 grey), or -1 for none */
 int  mr_pet_speech(const mr_pet_t* p, int mood, int in_tune, const char** a, const char** b);
-int  mr_pet_mess(const mr_pet_save_t* s);       /* 0..3 piles */
+int  mr_pet_mess(const mr_pet_save_t* s);       /* 0..3: how messy, for the mood */
+int  mr_pet_step(float need);                   /* 0..4: a need in meter dots; every step looks different on screen */
 
 #ifdef __cplusplus
 }

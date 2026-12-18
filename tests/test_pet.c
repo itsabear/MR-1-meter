@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "mr/pet.h"
+#include "mr/render.h"
 
 #define T0 1800000000u   /* a real-looking UTC time */
 
@@ -128,7 +129,11 @@ int main(void) {
     assert(p.s.clean == 1 && mr_pet_mess(&p.s) == 0 && p.wash_mess == 3);
     mr_pet_touch(&p, MR_PET_TAP, 1200, 330);   /* MEDS */
     assert(p.s.sick == 0);
-    mr_pet_touch(&p, MR_PET_TAP, 1200, 270);   /* LIGHT: off, asleep */
+    p.s.energy = 0.9f;
+    mr_pet_touch(&p, MR_PET_TAP, 1200, 270);   /* LIGHT, but it's not tired: it says so and stays up */
+    assert(p.s.light && !strcmp(p.note, "NO SLEEPY!"));
+    p.s.energy = 0.4f;
+    mr_pet_touch(&p, MR_PET_TAP, 1200, 270);   /* tired: light off, asleep */
     assert(!p.s.light && mr_pet_mood(&p) == MR_MOOD_SLEEP);
     mr_pet_touch(&p, MR_PET_TAP, 600, 200);    /* a touch wakes it */
     assert(p.s.light);
@@ -147,6 +152,20 @@ int main(void) {
     p.game.pos = p.game.line_x;
     mr_pet_touch(&p, MR_PET_TAP, 600, 200);
     assert(p.game.score == 100 && p.game.combo == 1);
+    {   /* counted when the finger lands, once, wherever the dot is by the time it lifts; a level gives a life back */
+        mr_pet_t q = p;
+        q.game.lives = 2;
+        for (int i = 0; i < 3; ++i) {
+            q.game.pos = q.game.line_x;
+            mr_pet_finger(&q, 1, 600, 200, 20, 1000 + i * 500);
+            assert(q.game.hits == 2 + i);
+            q.game.pos = q.game.line_x + 200;
+            mr_pet_finger(&q, 0, 600, 200, 0, 1100 + i * 500);
+            mr_pet_touch(&q, MR_PET_TAP, 600, 200);
+            assert(q.game.hits == 2 + i && q.game.lives == (i < 2 ? 2 : 3));
+        }
+        assert(q.game.level == 2);
+    }
     for (int i = 0; i < 3; ++i) { p.game.pos = p.game.line_x + 200; mr_pet_touch(&p, MR_PET_TAP, 600, 200); }
     assert(p.game.over && p.s.best == 100);
 
@@ -185,6 +204,68 @@ int main(void) {
     assert(p.s.full == full0);
     for (int i = 0; i < 30; ++i) mr_pet_tick(&p, 0.1f, 0, 0, 0, 0);
     assert(mr_pet_mood(&p) != MR_MOOD_PURR);
+
+    {   /* it answers while the finger is still down: a touch within a frame, a purr within 60 ms, a slap before it lifts */
+        mr_pet_t q = p;
+        q.purr_t = -99;
+        q.press = 0;
+        mr_pet_finger(&q, 1, bx, by, 20, now_ms);
+        mr_pet_tick(&q, 0.017f, 0, 0, 0, 0);
+        assert(q.press > 0.3f);
+        for (int i = 1; i <= 6; ++i) mr_pet_finger(&q, 1, bx + i * 5, by, 20, now_ms + (uint32_t)i * 10);
+        assert(mr_pet_mood(&q) == MR_MOOD_PURR);
+        q.f_down = 0; q.purr_t = -99;
+        mr_pet_finger(&q, 1, (int)cx + 60, by, 20, now_ms + 500);
+        for (int i = 1; i <= 8; ++i) mr_pet_finger(&q, 1, (int)cx + 60 - i * 35, by, 20, now_ms + 500 + (uint32_t)i * 10);
+        assert(q.f_down && mr_pet_mood(&q) == MR_MOOD_HURT && q.hit_t == q.t);
+        const float b1 = q.s.bond;   /* one slap is one hit, however long the hand stays */
+        for (int i = 1; i <= 8; ++i) mr_pet_finger(&q, 1, (int)cx - 200 + i * 35, by, 20, now_ms + 600 + (uint32_t)i * 10);
+        assert(q.s.bond == b1);
+        /* a second finger landing makes the point jump: not a slap */
+        q = p; q.hit_t = q.purr_t = -99; q.f_down = 0;
+        for (int i = 0; i < 20; ++i) mr_pet_finger(&q, 1, bx + (i & 1) * 160, by, 20, now_ms + 1000 + (uint32_t)i * 10);
+        assert(mr_pet_mood(&q) != MR_MOOD_HURT);
+    }
+    {   /* the ways people really pet: each makes it purr, even while the mix clips */
+        static const struct { int dx, n, turn, times; } how[] = {
+            {1, 60, 0, 1},      /* very slowly: 50 px a second */
+            {30, 40, 4, 1},     /* a brisk rub back and forth: 1500 */
+            {40, 40, 3, 1},     /* a fast one: 2000 */
+            {12, 9, 0, 3}};     /* short strokes, lifted between */
+        for (int k = 0; k < 4; ++k) {
+            for (int i = 0; i < 40; ++i) mr_pet_tick(&p, 0.1f, 0, 0, 0, 0);
+            assert(mr_pet_mood(&p) != MR_MOOD_PURR);
+            bond0 = p.s.bond;
+            for (int j = 0; j < how[k].times; ++j) {
+                int x = bx;
+                mr_pet_finger(&p, 1, x, by, 20, now_ms);
+                for (int i = 0; i < how[k].n; ++i) {
+                    x += how[k].turn && (i / how[k].turn) % 2 ? -how[k].dx : how[k].dx;
+                    mr_pet_finger(&p, 1, x, by, 20, now_ms += 20);
+                }
+                mr_pet_finger(&p, 0, x, by, 0, now_ms += 20);
+                now_ms += 200;
+            }
+            mr_pet_tick(&p, 0.02f, 1, 1, 0, 0);
+            assert(mr_pet_mood(&p) == MR_MOOD_PURR && p.s.bond > bond0);
+        }
+        /* a quick flick up is still a berry */
+        mr_pet_finger(&p, 1, bx, by, 20, now_ms);
+        for (int i = 1; i < 6; ++i) mr_pet_finger(&p, 1, bx, by - i * 15, 20, now_ms += 20);
+        mr_pet_finger(&p, 0, bx, by - 75, 0, now_ms += 20);
+        p.s.full = 0.3f;
+        mr_pet_touch(&p, MR_PET_SWIPE_UP, bx, by);
+        assert(p.s.full > 0.3f);
+        for (int i = 0; i < 40; ++i) mr_pet_tick(&p, 0.1f, 0, 0, 0, 0);
+    }
+    {   /* music cheers a miserable Pip up in minutes, to a point; silence doesn't */
+        mr_pet_t q = p;
+        q.s.full = q.s.clean = q.s.energy = 0.9f; q.s.happy = 0.1f;
+        for (int i = 0; i < 600; ++i) mr_pet_tick(&q, 1, 0, 0, 0, 0);
+        assert(q.s.happy < 0.1f && mr_pet_mood(&q) == MR_MOOD_SULK);
+        for (int i = 0; i < 600; ++i) mr_pet_tick(&q, 1, 1, 0, 0, 0);
+        assert(q.s.happy > 0.55f && q.s.happy < 0.61f && mr_pet_mood(&q) == MR_MOOD_DANCE);
+    }
 
     /* a fast slap through Pip is a hit: it hurts, it likes you less */
     bond0 = p.s.bond;
@@ -238,6 +319,28 @@ int main(void) {
     mr_pet_load(&q2, &old);
     assert(!q2.s.name[0]);
 
+    {   /* each need has its own thing on screen, and it looks different at every dot of the meter */
+        static const int box[2][4][4] = {{{40, 120, 110, 235}, {110, 110, 200, 235}, {500, 70, 600, 160}, {440, 160, 600, 235}},
+                                         {{280, 160, 390, 300}, {375, 160, 462, 300}, {830, 90, 970, 210}, {795, 210, 1000, 300}}};
+        static uint8_t now[MR_W * MR_H * 3], was[MR_W * MR_H * 3];
+        for (int wide = 0; wide < 2; ++wide)
+            for (int need = 0; need < 4; ++need)
+                for (int n = 0; n <= 4; ++n) {
+                    static mr_ui_t ui;
+                    mr_ui_init(&ui);
+                    mr_pet_t* p2 = &ui.pet;
+                    p2->s.stage = MR_PET_ADULT; p2->s.alive = 1; p2->s.age_h = 400; p2->s.name[0] = 'A';
+                    p2->s.full = p2->s.happy = p2->s.energy = p2->s.clean = 0.7f;
+                    *(need == 0 ? &p2->s.full : need == 1 ? &p2->s.happy : need == 2 ? &p2->s.energy : &p2->s.clean) = (float)n / 4;
+                    p2->on = p2->link = 1; p2->wide = (uint8_t)wide; p2->scene = MR_PET_HOME; p2->t = 10;
+                    mr_render(&ui, now);
+                    int diff = 0;
+                    const int* b = box[wide][need];
+                    for (int y = b[1]; y < b[3]; ++y) diff += memcmp(now + (y * MR_W + b[0]) * 3, was + (y * MR_W + b[0]) * 3, (size_t)(b[2] - b[0]) * 3) != 0;
+                    assert(n == 0 || diff > 2);
+                    memcpy(was, now, sizeof was);
+                }
+    }
     puts("pet: ok");
     return 0;
 }

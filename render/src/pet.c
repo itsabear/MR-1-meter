@@ -7,7 +7,9 @@
 #include <string.h>
 
 static void game_step(mr_pet_t* p, float dt);
+static void game_tap(mr_pet_t* p);
 static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+static float off_body(const mr_pet_t* p, int x, int y);
 static float clampb(float v) { return v < -1 ? -1 : v > 1 ? 1 : v; }
 static void note(mr_pet_t* p, const char* line, int col) {
     snprintf(p->note, sizeof p->note, "%s", line);
@@ -80,6 +82,8 @@ int mr_pet_key(int i, int* x, int* y, const char** label) {
 
 int mr_pet_mess(const mr_pet_save_t* s) { return s->clean < 0.1f ? 3 : s->clean < 0.25f ? 2 : s->clean < 0.5f ? 1 : 0; }
 
+int mr_pet_step(float v) { return (int)(clamp01(v) * 4.0f + 0.5f); }
+
 /* the rules, per hour. Deterministic, so the catch-up and the tests agree with the live pet. */
 void mr_pet_advance(mr_pet_save_t* s, float h) {
     if (s->stage == MR_PET_EGG || !s->alive || h <= 0) return;
@@ -94,7 +98,7 @@ void mr_pet_advance(mr_pet_save_t* s, float h) {
     if (s->happy < 0.2f) s->bond = clampb(s->bond - h / 100.0f);   /* neglect: it goes off you, slowly */
     if (was_sick) s->sick_h += h;
     if (s->sick_h >= 96) s->alive = 0;
-    if (!s->light && s->slept && s->energy >= 0.98f) { s->light = 1; s->slept = 0; }   /* rested: wakes up */
+    if (!s->light && s->energy >= 0.98f) { s->light = 1; s->slept = 0; }   /* rested: wakes up */
     if (s->light && s->energy < 0.1f) { s->light = 0; s->slept = 1; }                 /* worn out: falls asleep */
     s->age_h += h;
     s->stage = (uint8_t)stage_of(s->age_h);
@@ -173,14 +177,14 @@ int mr_pet_mood(const mr_pet_t* p) {
     if (!s->alive) return MR_MOOD_DEAD;
     if (!s->light) return MR_MOOD_SLEEP;
     if (p->t - p->hit_t < 2.5f) return MR_MOOD_HURT;
+    if (p->t - p->purr_t < 1.2f) return MR_MOOD_PURR;   /* before the clipping: a hot mix must not hide it (CLIP still blinks) */
     if (p->t - p->clip_t < 2.0f) return MR_MOOD_SCARED;
-    if (p->t - p->purr_t < 1.2f) return MR_MOOD_PURR;
     if (p->t - p->eat_t < (p->eat_kind ? 1.6f : 2.2f)) return MR_MOOD_EAT;
     if (s->sick > 0.4f) return MR_MOOD_SICK;
     if (s->full < 0.3f) return MR_MOOD_HUNGRY;
     if (mr_pet_mess(s)) return MR_MOOD_MESS;
-    if (s->happy < 0.3f) return MR_MOOD_SULK;
     if (p->music) return MR_MOOD_DANCE;
+    if (s->happy < 0.3f) return MR_MOOD_SULK;
     return MR_MOOD_OK;
 }
 
@@ -195,6 +199,16 @@ void mr_pet_tick(mr_pet_t* p, float dt, int music, int clip, int in_tune, int di
         return;
     }
     game_step(p, dt);
+    {   /* leans into a hand on it (away from one it doesn't trust), squashes a little, springs back */
+        float cx, base, pp;
+        mr_pet_where(p, &cx, &base, &pp);
+        const int held = p->f_down && p->f_body && !p->f_hurt && off_body(p, (int)p->f_x, (int)p->f_y) <= 1.6f;
+        float to = held ? (p->f_x - cx) / (10 * pp) : 0, k = dt * 25;
+        if (wary(&p->s)) to = to > 0 ? -1.0f : to < 0 ? 1.0f : 0;
+        k = k > 1 ? 1 : k;
+        p->lean += (to - p->lean) * k;
+        p->press += ((float)held - p->press) * k;
+    }
     p->now_frac += dt;
     const uint32_t whole = (uint32_t)p->now_frac;
     p->now_frac -= (float)whole;
@@ -213,6 +227,7 @@ void mr_pet_tick(mr_pet_t* p, float dt, int music, int clip, int in_tune, int di
     if (p->s.stage == MR_PET_EGG || !p->s.alive) { p->s.unix_s = p->now_s; return; }
     const int was_alive = p->s.alive;
     mr_pet_advance(&p->s, dt / 3600.0f);
+    if (music && p->s.light && p->s.happy < 0.6f) p->s.happy = clamp01(p->s.happy + dt / 600.0f);   /* music cheers it up, to a point: a dot in 2.5 minutes */
     p->s.unix_s = p->now_s;
     if (was_alive && !p->s.alive) { p->scene = MR_PET_GRAVE; p->dirty = 1; }
 }
@@ -241,6 +256,9 @@ static void hit(mr_pet_t* p) {
     s->happy = clamp01(s->happy - 0.15f);
     p->purr_t = -99;
     p->hit_t = p->t;
+    float cx, base, pp;
+    mr_pet_where(p, &cx, &base, &pp);
+    p->hit_dir = p->f_x > cx ? -1.0f : 1.0f;   /* thrown away from the hand */
     note(p, fond(s) ? "WHY?" : k_hurt[st][(int)(p->t * 7.0f) & 3], 1);
     p->dirty = 1;
 }
@@ -260,16 +278,17 @@ static void petting(mr_pet_t* p, float dt) {
     dt = dt > 0.1f ? 0.1f : dt;
     p->stroke_s += dt;
     if (wary(s)) {   /* puts up with it, doesn't enjoy it: trust comes back slowly */
-        s->bond = clampb(s->bond + dt * 0.006f);
+        s->bond = clampb(s->bond + dt * 0.03f);
         if (p->t - p->note_t > 3.0f) note(p, s->stage == MR_PET_BABY ? "HMPH." : "...FINE. GENTLY.", 3);
         return;
     }
+    if (p->t - p->hit_t > 0.6f) p->hit_t = -99;   /* comforted */
     p->purr_t = p->t;
     s->happy = clamp01(s->happy + dt * 0.02f);
     s->bond = clampb(s->bond + dt * 0.01f);
 }
 
-enum { STROKE_PX = 60, SLOW_PX_S = 900, SLAP_PX_S = 1600 };
+enum { STROKE_PX = 30, ROUGH_PX_S = 2200, JUMP_PX = 150 };   /* about 7 px a mm */
 
 /* 0 at Pip's middle, 1 at the edge of its body, more outside */
 static float off_body(const mr_pet_t* p, int x, int y) {
@@ -284,8 +303,10 @@ void mr_pet_finger(mr_pet_t* p, int down, int x, int y, int size, uint32_t ms) {
     if (down && !p->f_down) {   /* lands: on Pip, or near enough to slap it? */
         const float e = off_body(p, x, y);
         p->f_down = 1;
-        p->f_stroke = 0;
+        p->f_stroke = p->f_hurt = 0;
+        p->f_speed = 0;
         p->swallow = 0;
+        if (p->on && p->scene == MR_PET_PLAY) { game_tap(p); p->swallow = 1; }   /* the game counts the touch as it lands; the tap comes when it lifts, too late */
         if (p->on && p->scene == MR_PET_HOME && s->stage != MR_PET_EGG && s->alive && !s->light) {   /* asleep: any touch wakes it */
             wake(p);
             p->swallow = 1;   /* and that is all this tap does; a stroke goes on to petting */
@@ -293,38 +314,45 @@ void mr_pet_finger(mr_pet_t* p, int down, int x, int y, int size, uint32_t ms) {
         p->f_body = p->on && p->scene == MR_PET_HOME && s->stage != MR_PET_EGG && s->alive && s->light && e <= 4;   /* twice its size */
         p->f_land = p->f_in = e <= 1;
         p->f_t0 = p->f_ms = ms;
-        p->f_x = (float)x; p->f_y = (float)y;
+        p->f_x = (float)x; p->f_y = p->f_y0 = (float)y;
         p->f_path = 0;
         p->f_peak = (float)size;
         return;
     }
     if (!p->f_down) return;
     const float held = (float)(ms - p->f_t0) / 1000.0f;
-    if (down) {
-        const float mx = (float)x - p->f_x, my = (float)y - p->f_y, step = sqrtf(mx * mx + my * my), dt = (float)(ms - p->f_ms) / 1000.0f;
+    if (down) {   /* every sample answers at once: nothing waits for the finger to lift */
+        const float mx = (float)x - p->f_x, my = (float)y - p->f_y, dt = (float)(ms - p->f_ms) / 1000.0f;
+        float step = sqrtf(mx * mx + my * my);
+        if (step > JUMP_PX) step = 0;   /* another finger took over, not a move */
+        if (dt > 0) p->f_speed += (step / dt - p->f_speed) * dt / (dt + 0.025f);
         p->f_path += step;
         p->f_x = (float)x; p->f_y = (float)y; p->f_ms = ms;
         if ((float)size > p->f_peak) p->f_peak = (float)size;
-        if (!p->f_body) return;
-        const int on = off_body(p, x, y) <= 1.3f;
+        if (!p->f_body || p->f_hurt) return;
+        const int on = off_body(p, x, y) <= 1.6f;
         p->f_in |= on;
-        if (!p->f_land) return;   /* petting starts on Pip */
-        if (!p->f_stroke && p->f_path >= STROKE_PX && held >= 0.3f && p->f_path / held < SLOW_PX_S) p->f_stroke = 1;
-        if (p->f_stroke && step >= 2 && on) petting(p, dt);
+        /* the GT911 gives the contact's size, not force: a press much bigger than your usual gentle ones is a hit */
+        const float k = p->f_stroke ? 2.5f : 1.8f;
+        const int hard = p->f_land && p->soft_n >= 4 && p->f_peak > p->soft * k && p->f_peak > p->soft + 10;
+        if (hard || (p->f_in && p->f_path >= 100 && p->f_speed > ROUGH_PX_S)) { hit(p); p->f_hurt = p->swallow = 1; return; }
+        if (!p->f_in) return;
+        if (p->f_path >= STROKE_PX && held >= 0.3f) p->f_stroke = 1;   /* sure now: not a tap or a berry */
+        if (on && (p->f_stroke || (p->f_path >= 12 && (p->f_speed < 1200 || held >= 0.12f)))) petting(p, dt);
         return;
     }
     p->f_down = 0;   /* lifts */
-    if (!p->f_body) return;
-    const int slap = p->f_in && p->f_path >= 80 && p->f_path / (held > 0.02f ? held : 0.02f) > SLAP_PX_S;
-    /* the GT911 gives the contact's size, not force: a press much bigger than your usual gentle ones is a hit */
-    const int hard = p->f_land && p->soft_n >= 4 && p->f_peak > p->soft * 1.8f && p->f_peak > p->soft + 10;
-    if (!p->f_stroke && (slap || hard)) { hit(p); p->swallow = 1; return; }
-    if (p->f_land && p->f_peak > 0 && !slap) {   /* learn what a gentle touch is */
+    if (!p->f_body || p->f_hurt) return;
+    if (p->f_land && p->f_peak > 0) {   /* learn what a gentle touch is */
         const float n = p->soft_n < 8 ? ++p->soft_n : 8;
         p->soft += (p->f_peak - p->soft) / n;
     }
+    /* a short stroke, lifted between one and the next; upwards is a berry */
+    if (p->f_in && p->f_path >= STROKE_PX && p->f_y0 - p->f_y < 40) { p->f_stroke = 1; petting(p, held); }
     if (p->f_stroke) { p->swallow = 1; p->dirty = 1; }   /* a stroke is not a swipe for a berry */
 }
+
+static const char* const k_not_tired[] = {"NO SLEEPY!", "I'M NOT TIRED!", "IT'S, LIKE, EARLY.", "REST COMES WHEN IT COMES."};   /* baby .. adult */
 
 static void pat(mr_pet_t* p) {
     mr_pet_save_t* s = &p->s;
@@ -358,7 +386,7 @@ static void name_key(mr_pet_t* p, int x, int y) {
 /* ---------------------------------------------------------------- the game: tap when the dot crosses the line */
 static void game_start(mr_pet_t* p) {
     memset(&p->game, 0, sizeof p->game);
-    p->game.pos = 420; p->game.dir = 1; p->game.speed = 330; p->game.win = 46; p->game.line_x = 830;
+    p->game.pos = 420; p->game.dir = 1; p->game.speed = 260; p->game.win = 70; p->game.line_x = 830;
     p->game.level = 1; p->game.lives = 3; p->game.msg_t = -99;
     p->scene = MR_PET_PLAY;
     p->wide = 1;
@@ -376,13 +404,14 @@ static void game_tap(mr_pet_t* p) {
         g->good = 1;
         if (mul > 1) snprintf(g->msg, sizeof g->msg, "%s +%d  X%d", pts == 100 ? "PERFECT" : pts == 50 ? "GOOD" : "OK", pts * mul, mul);
         else snprintf(g->msg, sizeof g->msg, "%s +%d", pts == 100 ? "PERFECT" : pts == 50 ? "GOOD" : "OK", pts);
-        if (g->hits % 3 == 0) {   /* every 3 hits: faster, a narrower window */
+        if (g->hits % 4 == 0) {   /* every 4 hits: a little faster, a little narrower, and a life back */
             g->level++;
-            g->speed *= 1.18f;
-            g->win = g->win * 0.84f < 12 ? 12 : g->win * 0.84f;
+            g->speed = fminf(g->speed * 1.1f, 700);
+            g->win = fmaxf(g->win * 0.92f, 30);
+            if (g->lives < 3) g->lives++;
             snprintf(g->msg, sizeof g->msg, "LEVEL %d!", g->level);
         }
-        if (g->level >= 3) g->line_x = 520 + (float)((g->score * 7919u + (unsigned)g->hits * 104729u) % 620u);   /* the line moves */
+        if (g->level >= 5) g->line_x = 520 + (float)((g->score * 7919u + (unsigned)g->hits * 104729u) % 620u);   /* the line moves */
     } else {
         g->combo = 0;
         g->good = 0;
@@ -432,7 +461,7 @@ void mr_pet_touch(mr_pet_t* p, int what, int x, int y) {
     case MR_PET_AWAY: p->scene = (uint8_t)home_scene(p); return;
     case MR_PET_NAME: if (what == MR_PET_TAP || what == MR_PET_DOUBLE) name_key(p, x, y); return;
     case MR_PET_GRAVE: egg(s); s->unix_s = p->now_s; p->scene = MR_PET_HOME; p->dirty = 1; return;
-    case MR_PET_PLAY: if (what == MR_PET_TAP || what == MR_PET_DOUBLE) game_tap(p); return;
+    case MR_PET_PLAY: if (p->swallow) p->swallow = 0; else if (what == MR_PET_TAP || what == MR_PET_DOUBLE) game_tap(p); return;
     }
     if (s->stage == MR_PET_EGG) {   /* touch the egg: it warms, then hatches */
         if (what == MR_PET_TAP) { p->scene = MR_PET_WARM; p->scene_t = p->t; }
@@ -460,8 +489,10 @@ void mr_pet_touch(mr_pet_t* p, int what, int x, int y) {
         switch (i) {
         case 0: p->sub = 1; break;
         case 1: if (sulky(s)) note(p, s->stage == MR_PET_BABY ? "NO!" : "NOT WITH YOU.", 3); else game_start(p); break;
-        case 2: p->clean_t = p->t; p->wash_mess = (uint8_t)mr_pet_mess(s); s->clean = 1; s->bond = clampb(s->bond + 0.02f); p->dirty = 1; break;   /* the wave draws the messes away */
-        case 3: s->light = 0; s->slept = 0; p->light_t = p->t; p->dirty = 1; break;
+        case 2: p->clean_t = p->t; p->wash_mess = (uint8_t)(mr_pet_step(s->clean) < 3 ? 3 - mr_pet_step(s->clean) : 0); s->clean = 1; s->bond = clampb(s->bond + 0.02f); p->dirty = 1; break;   /* the wave draws the messes away */
+        case 3:   /* light off: it sleeps if it is tired, else it wants the light back on */
+            if (s->energy >= 0.6f) { note(p, k_not_tired[s->stage - 1], 3); break; }
+            s->light = 0; s->slept = 0; p->light_t = p->t; p->dirty = 1; break;
         case 4: p->care_t = p->t; if (s->sick > 0) { s->sick = 0; s->sick_h = 0; s->happy = clamp01(s->happy - 0.1f); s->bond = clampb(s->bond + 0.05f); } p->dirty = 1; break;
         }
         return;
