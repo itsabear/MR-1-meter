@@ -11,7 +11,7 @@ now (no loose spacers), and the back wall is open beside the USB-C, where the bo
 import os, sys, math
 import numpy as np
 from manifold3d import Manifold, CrossSection
-from mr1_parts import (SG_W, SG_H, SG_T, AA_W, AA_H, AA_DX, AA_DY, FIT, FT, WALL, D, R, TOP_M,
+from mr1_parts import (SG_W, SG_H, SG_T, AA_W, AA_H, AA_DX, AA_DY, FIT, FT, WALL, D, R,
                        CLIP_GAP, PILOT, CLEAR, BOSS, NANO, NANO_HOLE, NANO_PILOT, NANO_UP, USB_W, USB_H,
                        SHELL_T, TONGUE_L, TONGUE_T, TONGUE_FIT, SEAT, HEAD_D, BAR, FOOT_D, FOOT_DEPTH,
                        BED, rrect, slab, cyl, write_stl)
@@ -26,19 +26,23 @@ FLUSH    = False   # False: the glass sits behind a lip, as on the panel that fi
                    # the glass overhangs the module by only 1.0-1.2, too little to print a ledge under.)
 SINK     = 0.2     # FLUSH: glass this far below the face, so print tolerance never leaves it proud
 TAPE_T   = 0.2     # FLUSH: tape between clip and module back (touchscreen repair tape is about 0.2)
-LIP      = 1.5     # not FLUSH: the frame overlaps the glass's black border by this much (border 8.35 / 4.70)
+LIP      = 1.5     # not FLUSH: the frame overlaps the glass's black border by this much, top and bottom
+LIP_X    = 5.7     # ...and at the sides, where the black is 4 mm wider: leaves about 3 mm of black all round
 LIP_T    = 0.8     # ...and is this thick over it: glass 0.8 below the face, the clips press it onto the lip
 EDGE     = 0.4     # FLUSH: small bevel on the frame's edge around the glass
 CRUSH    = 0.15    # crush ribs on the pocket walls squash this much against the glass edge: grip without tape
 GLASS_T  = 2.2     # cover + touch glass (calipers); the ribs grip only this, the LCD module is 1.1 smaller a side
+TOP_M    = 8.1     # frame above the pocket (was 9.6): as thin as the corner screws allow, to match the sides
 BOT_M    = TOP_M   # same margin under the pocket as above it: room for clip and corner bosses
+SIDE_M   = 1.0     # extra frame each side of the pocket, to match the top; more would not fit the printer's bed
+CLIP_BOSS = 6.4    # clip posts, slimmer than the corner ones so they sit closer to the screen
 BACK_A   = 20.0    # back wall leans forward from vertical
 DRV_T    = 9.0 - SG_T   # glass front to the top of the driver board is 9.0, calipers 5 Dec
 DRV_X    = (-SG_W / 2 + 54.0, SG_W / 2 - 43.0)   # its ends, from the glass ends (measured)
 
 # ------------------------------------------------------------- derived layout
 TILT = 90.0 - FACE_DEG
-W = SG_W + 2 * FIT + 2 * WALL                       # 213.9, as the printed panel
+W = SG_W + 2 * FIT + 2 * WALL + 2 * SIDE_M          # 215.9; the bed takes 216
 POCKET_W, POCKET_H = SG_W + 2 * FIT, SG_H + 2 * FIT
 H = POCKET_H + TOP_M + BOT_M
 POCKET_CY = H / 2 - TOP_M - POCKET_H / 2
@@ -50,10 +54,11 @@ screen_back = glass_front - ACR_T - SG_T
 # CLIP_GAP short, so the screws pull the clips onto the module and the module onto the lip.
 boss_end = screen_back - TAPE_T if FLUSH else screen_back + CLIP_GAP
 CLIP_X = [-(SG_W / 2 - 30), (SG_W / 2 - 30)]
-CLIP_Y = [pocket_top + 3.6, pocket_bot - 3.6]  # top as the printed panel; bottom mirrored (no key row below now)
-CORNER_DX, CORNER_DY = 6.5, 6.0   # corner screws in from the frame's side and top/bottom edges
+CLIP_OUT = CLIP_BOSS / 2 + 0.1
+CLIP_Y = [pocket_top + CLIP_OUT, pocket_bot - CLIP_OUT]
+CORNER_DX, CORNER_DY = 6.5, 4.6   # corner screws in from the frame's side and top/bottom edges
 CORNER = [(sx * (W / 2 - CORNER_DX), sy * (H / 2 - CORNER_DY)) for sx in (-1, 1) for sy in (-1, 1)]
-assert LIP + 1.0 < min(SG_W - AA_W, SG_H - AA_H) / 2, "lip would cover the lit area"
+assert LIP_X + 1.0 < (SG_W - AA_W) / 2 and LIP + 1.0 < (SG_H - AA_H) / 2, "lip would cover the lit area"
 assert H / 2 - CORNER_DY - BOSS / 2 >= pocket_top - 0.05, "corner bosses would cut into the screen pocket"
 
 # --------------------------------------------------------------- front frame
@@ -65,7 +70,7 @@ def front_frame():
                      screen_back + 1.0, face_back)
     for x in CLIP_X:
         for y in CLIP_Y:
-            body += cyl(BOSS, boss_end, face_back, x, y)
+            body += cyl(CLIP_BOSS, boss_end, face_back, x, y)
     for (x, y) in CORNER:
         body += cyl(BOSS, 0, face_back, x, y)
     pocket = CrossSection.square((POCKET_W, POCKET_H), center=True)
@@ -74,7 +79,7 @@ def front_frame():
         body -= pocket.extrude(EDGE + 0.01, scale_top=((POCKET_W + 2 * EDGE) / POCKET_W, (POCKET_H + 2 * EDGE) / POCKET_H)) \
                       .translate((0, POCKET_CY, D - EDGE))
     else:
-        ww, wh = SG_W - 2 * LIP, SG_H - 2 * LIP                     # opening: the whole glass but a thin lip
+        ww, wh = SG_W - 2 * LIP_X, SG_H - 2 * LIP                   # opening: an even black border round the lit area
         win = rrect(ww, wh, 1.5)                                     # 45 deg bevel through the lip, for swipes
         body -= win.extrude(LIP_T + 0.02, scale_top=((ww + 2 * LIP_T) / ww, (wh + 2 * LIP_T) / wh)) \
                    .translate((0, POCKET_CY, glass_front - 0.01))
@@ -82,6 +87,9 @@ def front_frame():
     for x in CLIP_X:
         for y in CLIP_Y:
             body -= cyl(PILOT, boss_end - 1, face_back, x, y)   # 4.2 deep: M3 x 8 through clip and clamp gap
+            reach = CLIP_OUT + CLIP_BACK + 0.2                   # the clip's tail, let into the wall (1.4 left)
+            body -= slab(CrossSection.square((12.8, reach), center=True).translate(
+                (x, (pocket_top + reach / 2) if y > 0 else (pocket_bot - reach / 2))), -1, screen_back + 0.3)
     for (x, y) in CORNER:
         body -= cyl(PILOT, -1, face_back - 0.8, x, y)
     return body + crush_ribs() if FLUSH else body   # with the lip, the clips clamp the glass; ribs only got in the way
