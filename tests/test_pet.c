@@ -152,6 +152,14 @@ int main(void) {
     p.game.pos = p.game.line_x;
     mr_pet_touch(&p, MR_PET_TAP, 600, 200);
     assert(p.game.score == 100 && p.game.combo == 1);
+    {   /* BACK: home at once, the score kept, and the same tap does nothing at home */
+        mr_pet_t q = p;
+        const float pat = q.pat_t;
+        mr_pet_finger(&q, 1, 70, 350, 20, 500);
+        mr_pet_finger(&q, 0, 70, 350, 0, 560);
+        mr_pet_touch(&q, MR_PET_TAP, 70, 350);
+        assert(q.scene == MR_PET_HOME && q.s.best == 100 && q.pat_t == pat);
+    }
     {   /* counted when the finger lands, once, wherever the dot is by the time it lifts; a level gives a life back */
         mr_pet_t q = p;
         q.game.lives = 2;
@@ -320,8 +328,8 @@ int main(void) {
     assert(!q2.s.name[0]);
 
     {   /* each need has its own thing on screen, and it looks different at every dot of the meter */
-        static const int box[2][4][4] = {{{40, 120, 110, 235}, {110, 110, 200, 235}, {500, 70, 600, 160}, {440, 160, 600, 235}},
-                                         {{280, 160, 390, 300}, {375, 160, 462, 300}, {830, 90, 970, 210}, {795, 210, 1000, 300}}};
+        static const int box[2][4][4] = {{{195, 60, 445, 235}, {50, 110, 200, 235}, {500, 70, 600, 160}, {440, 160, 600, 235}},
+                                         {{440, 60, 800, 300}, {296, 160, 462, 300}, {830, 90, 970, 210}, {795, 210, 1000, 300}}};
         static uint8_t now[MR_W * MR_H * 3], was[MR_W * MR_H * 3];
         for (int wide = 0; wide < 2; ++wide)
             for (int need = 0; need < 4; ++need)
@@ -338,6 +346,16 @@ int main(void) {
                     const int* b = box[wide][need];
                     for (int y = b[1]; y < b[3]; ++y) diff += memcmp(now + (y * MR_W + b[0]) * 3, was + (y * MR_W + b[0]) * 3, (size_t)(b[2] - b[0]) * 3) != 0;
                     assert(n == 0 || diff > 2);
+                    if (need == 0) {   /* Pip itself is wider at every dot of FULL */
+                        static int wide_was;
+                        int lo = MR_W, hi = 0;
+                        const int y = wide ? 190 : 157, c0 = wide ? 440 : 195, c1 = wide ? 800 : 445;   /* a row through the cheeks */
+                        for (int yy = y; yy < y + 14; ++yy)
+                            for (int x = c0; x < c1; ++x)
+                                if (now[(yy * MR_W + x) * 3] > 60) lo = x < lo ? x : lo, hi = x > hi ? x : hi;
+                        assert(n == 0 || hi - lo > wide_was);
+                        wide_was = hi - lo;
+                    }
                     memcpy(was, now, sizeof was);
                 }
     }

@@ -1300,7 +1300,6 @@ static const char* const k_head[] = {"..###..........###..", ".#...#........#...
     ".....##########.....", "......##....##......"};
 static const char* const k_honey[] = {".oooooo.", "o######o", ".######.", "##oooo##", "#oo##oo#", "#o#oo#o#", "##oooo##", ".######."};
 static const char* const k_berry[] = {"..##.", ".#o#.", "#ooo#", "#ooo#", ".###."};
-static const char* const k_pile[] = {"..#..", ".###.", "#####"};
 static const char* const k_note[] = {"..##", "..#.", "..#.", "###.", "###."};
 static const char* const k_cross[] = {".o.", "ooo", ".o."};
 static const char* const k_zz[] = {"####", "..#.", ".#..", "####"};
@@ -1328,9 +1327,17 @@ static const pts_t k_mouths[] = {{4, {{8, 10}, {11, 10}, {9, 11}, {10, 11}}}, {6
     {6, {{9, 10}, {10, 10}, {8, 11}, {11, 11}, {9, 12}, {10, 12}}}};
 
 /* Pip itself: 20 x 16 dots of pitch p, standing on `base`, centred on cx */
-static void bear(float cx, float base, float p, int eyes, int mouth, float dy, int look, rgb_t c, rgb_t ear, int phones) {
+static float girth(float fat, int row) {   /* how far the outline goes out (fat > 0) or in: the cheeks most, the ears least */
+    static const float g[16] = {0.3f, 0.3f, 0.35f, 0.45f, 0.6f, 0.75f, 0.9f, 1, 1, 1, 1, 1, 1, 1, 0.95f, 0.6f};
+    return 1 + fat * (fat > 0 ? 0.26f : 0.27f) * g[row];
+}
+
+/* fat: -1 skin and bones .. 1 a ball */
+static void bear(float cx, float base, float p, int eyes, int mouth, float dy, int look, rgb_t c, rgb_t ear, int phones, float fat) {
     const float ox = cx - 9.5f * p, oy = base - 15.6f * p + dy, r = p * 0.42f;
-    bits(ROWS(k_head), ox, oy, p, c, ear);
+    for (int j = 0; j < 16; ++j)
+        for (int i = 0; i < 20; ++i)
+            if (k_head[j][i] != '.') disc(cx + ((float)i - 9.5f) * p * girth(fat, j), oy + (float)j * p, r, k_head[j][i] == '#' ? c : ear);
     for (int e = 0; e < 2; ++e)
         for (int k = 0; k < k_eyes[eyes].n; ++k)
             disc(ox + (float)((e ? 13 : 5) + k_eyes[eyes].d[k][0] + (eyes == EY_SIDE ? look : 0)) * p, oy + (float)(6 + k_eyes[eyes].d[k][1]) * p, r, c);
@@ -1338,11 +1345,11 @@ static void bear(float cx, float base, float p, int eyes, int mouth, float dy, i
     for (int k = 0; k < 6; ++k) disc(ox + nose[k][0] * p, oy + nose[k][1] * p, r, c);
     for (int k = 0; k < k_mouths[mouth].n; ++k) disc(ox + k_mouths[mouth].d[k][0] * p, oy + k_mouths[mouth].d[k][1] * p, r, c);
     static const int8_t cheek[4] = {2, 3, 16, 17};
-    for (int k = 0; k < 4; ++k) disc(ox + cheek[k] * p, oy + 9 * p, r, C_ORANGE);
+    for (int k = 0; k < 4; ++k) disc(cx + (cheek[k] - 9.5f) * p * girth(fat, 9), oy + 9 * p, r, C_ORANGE);
     if (phones) {   /* the adult's headphones */
         for (int i = 4; i < 16; ++i) disc(ox + i * p, oy - p, r, C_GREY);
         static const int8_t side[4] = {-1, 0, 19, 20};
-        for (int y = 6; y < 11; ++y) for (int k = 0; k < 4; ++k) disc(ox + side[k] * p, oy + y * p, r, C_ORANGE);
+        for (int y = 6; y < 11; ++y) for (int k = 0; k < 4; ++k) disc(cx + (side[k] - 9.5f) * p + (side[k] < 9 ? -1 : 1) * 9.5f * p * (girth(fat, y) - 1), oy + y * p, r, C_ORANGE);
     }
 }
 
@@ -1375,6 +1382,9 @@ static float wave_x(const mr_pet_t* p, float cx, float pp) {   /* the wave's lef
 static void pet_draw(const mr_pet_t* P, float cx, float base, float p, int m, int left, int right) {
     const float t = P->t;
     const int wave = t - P->clean_t < k_wave_s;
+    /* FULL is its body: it fills out as it eats, over the meal */
+    const float meal = (t - P->eat_t) / 1.6f, full = P->s.full - P->ate * (meal < 1 ? 1 - meal : 0);
+    const float fat = full < 0.6f ? full / 0.6f - 1 : (full - 0.6f) / 0.4f;
     int eyes = EY_HAPPY, mouth = MO_SMILE;
     switch (m) {
     case MR_MOOD_DANCE: case MR_MOOD_EAT: mouth = MO_OPEN; break;
@@ -1413,7 +1423,7 @@ static void pet_draw(const mr_pet_t* P, float cx, float base, float p, int m, in
     const rgb_t col = m == MR_MOOD_SLEEP ? C_DG : m == MR_MOOD_HURT && t - P->hit_t < 0.18f ? C_RED : m == MR_MOOD_SCARED && pet_clip(P) && blink8(P) ? (rgb_t){0xFF, 0x5A, 0x46}
                     : m == MR_MOOD_SICK ? (rgb_t){0xC8, 0xC8, 0xBE} : C_WHITE;
     bear(cx + dx, base, p, eyes, mouth, dy, sinf(t * 0.7f) > 0 ? 1 : 0, col, m == MR_MOOD_SLEEP ? (rgb_t){0x5A, 0x2A, 0x14} : C_ORANGE,
-         P->s.stage == MR_PET_ADULT);
+         P->s.stage == MR_PET_ADULT, fat);
 
     if (mr_pet_step(P->s.clean) < 2 && !wave) {   /* smudges on its face */
         static const int8_t sm[7][2] = {{4, 11}, {5, 12}, {4, 12}, {14, 4}, {15, 5}, {14, 12}, {6, 3}};
@@ -1430,7 +1440,7 @@ static void pet_draw(const mr_pet_t* P, float cx, float base, float p, int m, in
     if (m == MR_MOOD_SICK) { bits(ROWS(k_tear), cx - 11 * p, tp + 5 * p + fmodf(t * 30, 30), 7, C_WHITE, C_WHITE); bits(ROWS(k_cross), cx + 11 * p, tp, 10, C_ORANGE, C_ORANGE); }
     if (m == MR_MOOD_PURR) {
         const float k = fmodf(t * 0.8f, 1);
-        text((int)(cx + 12 * p), (int)(tp + 8 * p - k * 30), "PRRR", 3, k < 0.8f ? C_GREY : C_DG, AL_LEFT);
+        text((int)(cx + (12 + (fat > 0 ? 3 * fat : 0)) * p), (int)(tp + 8 * p - k * 30), "PRRR", 3, k < 0.8f ? C_GREY : C_DG, AL_LEFT);
         if (P->f_down) for (int i = 0; i < 3; ++i) {   /* hearts come up from under the finger */
             const float u = fmodf(t * 1.4f + i / 3.0f, 1);
             bits(ROWS(k_heart), P->f_x - 10 + (i - 1) * 34 + sinf(t * 4 + i * 2) * 6, P->f_y - 40 - u * 70, 5 * (1 - u * 0.6f), C_ORANGE, C_ORANGE);
@@ -1490,57 +1500,49 @@ static void pet_draw(const mr_pet_t* P, float cx, float base, float p, int m, in
 }
 
 /* around Pip, one thing per need, different at every dot of its meter (mr_pet_step):
-   FULL a honey pot, HAPPY a flower, ENERGY the sun going down, CLEAN the floor */
+   FULL is Pip's own body (pet_draw), HAPPY a garden, ENERGY the sun going down, CLEAN the floor */
 static void pet_props(const mr_pet_t* P, int half, float base, int night) {
-    static const char* const pot[] = {"###..###", ".#....#.", "#......#", "#......#", "#......#", "#......#", ".######."};
-    static const char* const tipped[] = {".#####", "#.....", "#.....", "#.....", ".#####"};
-    static const char* const f4[] = {".ooo.", "oo.oo", ".ooo.", "..#..", "#.#.#", ".###.", "..#.."};
-    static const char* const f3[] = {"..o..", ".o.o.", "..o..", "..#..", "..#.#", "..##.", "..#.."};
-    static const char* const f2[] = {"..o..", "..o..", "..#..", "..##.", "..#.."};
-    static const char* const f1[] = {"..##.", ".#..#", ".#..o", ".#.oo", ".#..."};
-    static const char* const f0[] = {"##...", "..#..", "..#.."};
     static const char* const moon[] = {"..##.", ".##..", "##...", "##...", ".##.#", "..##."};
     const mr_pet_save_t* s = &P->s;
     const float t = P->t, p = half ? 7.0f : 10.0f, r = p * 0.42f, g = base - 6, k = night ? 0.3f : 1.0f;
     const rgb_t wh = mixc(C_BG, C_WHITE, k), gy = mixc(C_BG, C_GREY, k), og = mixc(C_BG, C_ORANGE, k),
                 gn = mixc(C_BG, (rgb_t){0x5A, 0x96, 0x4B}, k), wilt = mixc(C_BG, (rgb_t){0x7A, 0x6A, 0x4A}, k);
 
-    {   /* FULL: honey up to the meter's dots; brimming over at 4, tipped over with one last drop at 0 */
-        const int n = mr_pet_step(s->full);
-        const float x = half ? 50 : 300;
-        if (n) {
-            const float y = g - 6 * p;
-            bits(ROWS(pot), x, y, p, wh, og);
-            for (int j = 0; j < n; ++j) for (int i = 1; i < 7; ++i) disc(x + i * p, y + (5 - j) * p, r, og);
-            if (n == 4) {   /* a heap on top, and a drip running down the side */
-                for (int i = 2; i < 6; ++i) { disc(x + i * p, y + p, r, og); disc(x + i * p, y - (i == 3 || i == 4 ? p : 0), r, og); }
-                disc(x + 3 * p, y, r, og); disc(x + 4 * p, y, r, og);
-                for (int j = 0; j < 2 + (int)fmodf(t * 1.5f, 3); ++j) disc(x + 7 * p, y + j * p, r, og);
+    float cx, b, pp;
+    mr_pet_where(P, &cx, &b, &pp);
+    {   /* HAPPY: a garden along the ground, small: in full bloom, a few flowers, buds, sad little ones, nothing left */
+        const int n = mr_pet_step(s->happy), l0 = half ? 50 : 296, gap = half ? 17 : 23, r0 = half ? 486 : 854, rgap = half ? 50 : 64;
+        const int left = ((int)(cx - 13.5f * pp) - l0) / gap + 1;   /* as many as fit before Pip */
+        const int open = mr_pet_step(s->clean) >= 3 && t - P->clean_t > k_wave_s, r1 = (int)(cx + 14 * pp);   /* after it: all along a clean floor, else three between the messes */
+        const int right = open ? ((half ? 592 : 980) - r1) / gap + 1 : 3;
+        const float u = half ? 4 : 5.5f, d = u * 0.44f, f = base + 4;
+        for (int i = 0; i < left + right; ++i) {
+            const int h = (i * 7 + 3) % 5, kind = (i * 5) % 3;   /* all different, always the same */
+            const float x = (float)(i < left ? l0 + i * gap : open ? r1 + (i - left) * gap : r0 + (i - left) * rgap);
+            const rgb_t pet = kind == 1 ? wh : og, eye = kind == 1 ? og : wh;
+            if (n >= 3) {
+                if (n == 3 && i % 2) { disc(x, f, d, gn); disc(x + u, f - u, d, gn); continue; }   /* grass */
+                const int st = n == 4 ? 2 + h : 2 + h / 2;
+                const float sw = sinf(t * 1.6f + i * 0.9f) * u * 0.5f, hx = x + sw, hy = f - (st + 1) * u;
+                for (int j = 0; j < st; ++j) disc(x + sw * j / st, f - j * u, d, gn);
+                disc(x + (i & 1 ? u : -u), f - u, d, gn);
+                if (kind == 2) { disc(hx - u, hy - u, d, pet); disc(hx + u, hy - u, d, pet); for (int j = -1; j < 2; ++j) disc(hx + j * u, hy, d, pet); }   /* a tulip */
+                else { disc(hx, hy, d, eye); disc(hx - u, hy, d, pet); disc(hx + u, hy, d, pet); disc(hx, hy - u, d, pet); disc(hx, hy + u, d, pet); }
+            } else if (n == 2) {
+                if (i % 2) continue;
+                disc(x, f, d, gn); disc(x, f - u, d, gn); disc(x, f - 2 * u, d, pet);
+            } else if (i == 1 || (n == 1 && i < left && i % 2)) {   /* hanging their heads; at 0 one bare stalk */
+                const rgb_t c = n ? mixc(C_BG, C_ORANGE, 0.6f * k) : wilt;
+                disc(x, f, d, wilt); disc(x, f - u, d, wilt); disc(x + u * 0.4f, f - 2 * u, d, wilt); disc(x + u * 1.4f, f - 2.5f * u, d, wilt);
+                if (n) { disc(x + 2.3f * u, f - 1.8f * u, d, c); disc(x + 1.6f * u, f - 1.2f * u, d, c); disc(x + 2.6f * u, f - 0.9f * u, d, c); }
+                else { disc(x + 3 * u, f, d * 0.8f, c); disc(x - 2 * u, f, d * 0.8f, c); }
             }
-            if (n == 1) disc(x + (2 + fmodf(t, 4)) * p, y - p * 0.8f - fabsf(sinf(t * 4)) * p, r * 0.7f, gy);   /* a fly, after what's left */
-        } else {
-            bits(ROWS(tipped), x, g - 4 * p, p, gy, og);
-            const float d = fmodf(t * 0.5f, 1);
-            disc(x + 6.2f * p, g - (d < 0.6f ? p * (1 - d / 0.6f) : 0), r * (d < 0.6f ? 1 : 0.7f), og);
         }
-    }
-    {   /* HAPPY: in bloom with a butterfly, open, a bud, drooping, bare with its petals on the floor */
-        const int n = mr_pet_step(s->happy);
-        const float x = half ? 138 : 400, sway = n > 2 ? sinf(t * 1.8f) * p * 0.25f : 0;
-        if (n == 4) {
-            bits(ROWS(f4), x + sway, g - 6 * p, p, gn, og);
-            disc(x + sway + 2 * p, g - 5 * p, r, wh);
-            const float bx = x + 2 * p + cosf(t * 1.3f) * 3.4f * p, by = g - 8.5f * p + sinf(t * 2.6f) * p, f = (0.35f + 0.65f * fabsf(sinf(t * 11))) * p;
-            disc(bx - f, by - p * 0.5f, r * 1.3f, wh); disc(bx + f, by - p * 0.5f, r * 1.3f, wh); disc(bx - f * 0.8f, by + p * 0.4f, r, wh); disc(bx + f * 0.8f, by + p * 0.4f, r, wh); disc(bx, by, r * 0.6f, gy);
-        } else if (n == 3) { bits(ROWS(f3), x + sway, g - 6 * p, p, gn, og); disc(x + sway + 2 * p, g - 5 * p, r, wh); }
-        else if (n == 2) bits(ROWS(f2), x, g - 4 * p, p, gn, og);
-        else if (n == 1) {
-            bits(ROWS(f1), x, g - 4 * p, p, wilt, og);
-            const float d = fmodf(t * 0.4f, 1);   /* a petal falls */
-            disc(x + 4 * p + sinf(d * 9) * p * 0.5f, g - p + d * p, r * 0.8f, og);
-        } else {
-            bits(ROWS(f0), x, g - 2 * p, p, wilt, wilt);
-            disc(x - p, g, r * 0.8f, wilt); disc(x + 3.4f * p, g, r * 0.8f, wilt); disc(x + 4.6f * p, g, r * 0.8f, wilt);
+        if (n == 4) for (int i = 0; i < 2; ++i) {   /* butterflies */
+            const float bx = (i ? (float)r0 + rgap : (float)l0 + 2 * gap) + cosf(t * (1.1f + i * 0.3f) + i) * 7 * u, by = f - (13 + i * 2) * u + sinf(t * 2.3f + i * 2) * 2 * u;
+            const float w = (0.4f + 0.8f * fabsf(sinf(t * 11 + i))) * u;
+            disc(bx - w, by - u * 0.5f, d * 1.2f, i ? og : wh); disc(bx + w, by - u * 0.5f, d * 1.2f, i ? og : wh);
+            disc(bx - w * 0.7f, by + u * 0.4f, d, i ? og : wh); disc(bx + w * 0.7f, by + u * 0.4f, d, i ? og : wh);
         }
     }
     {   /* ENERGY: high sun, fewer rays, setting, the moon, the moon and stars. Asleep it runs backwards: a sunrise */
@@ -1562,9 +1564,7 @@ static void pet_props(const mr_pet_t* P, int half, float base, int night) {
     }
     {   /* CLEAN: sparkling, crumbs, then a pile a dot; at 0 with flies and a smell */
         const int wave = t - P->clean_t < k_wave_s, n = wave ? 3 - P->wash_mess : mr_pet_step(s->clean);
-        const float x = half ? 445 : 800, gap = half ? 50 : 64, q = half ? 8 : 10;
-        float cx, b, pp;
-        mr_pet_where(P, &cx, &b, &pp);
+        const float x = half ? 445 : 800, gap = half ? 50 : 64, q = half ? 7 : 9;
         const float washed = wave ? wave_x(P, cx, pp) + 11 * 0.62f * pp : -1e9f;   /* the wave has been this far */
         if (n >= 4) {
             static const float at[3][2] = {{0.3f, 3.6f}, {1.5f, 1.4f}, {2.5f, 4.4f}};
@@ -1578,15 +1578,25 @@ static void pet_props(const mr_pet_t* P, int half, float base, int night) {
             static const float at[5] = {0.1f, 0.7f, 1.2f, 1.9f, 2.6f};
             for (int i = 0; i < 5; ++i) if (x + at[i] * gap > washed) disc(x + at[i] * gap, g + 2, i & 1 ? r * 0.6f : r * 0.9f, gy);
         } else if (t - P->eat_t > 2.2f || P->eat_kind) {   /* the honey comes in over this spot */
-            for (int i = 0; i < 3 - n; ++i) {
+            static const char* const poo[] = {"...#..", "..##..", ".####.", ".o##o.", "######"};
+            static const char* const paper[] = {".##.", "#.##", "##.#", ".##."};
+            static const char* const fish[] = {"#.#.##.", ".####o#", "#.#.##."};
+            static const char* const bin[] = {".oo.o.", "######", ".#.#.#", ".#.#.#", ".#####"};
+            const rgb_t br = mixc(C_BG, (rgb_t){0xA8, 0x62, 0x2C}, k);
+            for (int i = 0; i < 3; ++i) {   /* 2: a poo and litter. 1: two, and a fish bone. 0: a bin spilling over, flies, a smell */
                 const float X = x + i * gap;
                 if (X <= washed) continue;
-                bits(ROWS(k_pile), X, g - 2 * q, q, gy, gy);
-                if (n == 0 && !wave) {
-                    for (int j = 0; j < 4; ++j) disc(X + 2 * q + sinf(t * 3 + j * 1.3f + i) * 4, g - (3.4f + j * 0.9f) * q, 2, mixc(C_BG, gy, 1 - j * 0.2f));
-                    disc(X + 2 * q + cosf(t * 5 + i * 2) * 2.4f * q, g - 3 * q + sinf(t * 7 + i) * 1.2f * q, 2.5f, wh);
+                if (i == 1) {
+                    if (n == 2) bits(ROWS(paper), X + q, g - 3 * q, q, gy, gy);
+                    else if (n == 1) bits(ROWS(fish), X, g - 2 * q, q * 0.9f, wh, og);
+                    else bits(ROWS(bin), X, g - 4 * q, q, gy, og);
+                } else if (i == 0 || n < 2) bits(ROWS(poo), X, g - 4 * q, q, br, wh);
+                if (n == 0) {
+                    for (int j = 0; i != 1 && j < 4; ++j) disc(X + 2.5f * q + sinf(t * 3 + j * 1.3f + i) * 4, g - (5.4f + j * 0.9f) * q, 2, mixc(C_BG, gy, 1 - j * 0.2f));
+                    disc(X + 2.5f * q + cosf(t * 5 + i * 2) * 2.8f * q, g - 5 * q + sinf(t * 7 + i) * 1.2f * q, 2.5f, wh);
                 }
             }
+            if (n == 0) bits(ROWS(paper), cx - 14.5f * pp, g - 2.4f * q, q * 0.8f, gy, gy);   /* and litter at Pip's other side */
         }
     }
 }
@@ -1628,7 +1638,7 @@ static void scr_pet(const mr_ui_t* ui, int x, int w) {
     const int day = (int)(s->age_h / 24.0f);
 
     if (P->scene == MR_PET_WAKING) {
-        bear(640, 290, 12, EY_CLOSED, MO_FLAT, 0, 0, C_GREY, C_ORANGE, 0);
+        bear(640, 290, 12, EY_CLOSED, MO_FLAT, 0, 0, C_GREY, C_ORANGE, 0, 0);
         ground(480, 800, 302, 0);
         bits(ROWS(k_zz), 790, 90 - fmodf(t * 0.6f, 1) * 40, 8, C_GREY, C_GREY);
         snprintf(buf, sizeof buf, "%s IS WAKING UP", mr_pet_name(P));
@@ -1639,7 +1649,7 @@ static void scr_pet(const mr_ui_t* ui, int x, int w) {
     if (s->stage == MR_PET_EGG || P->scene == MR_PET_WARM || P->scene == MR_PET_HATCH) {
         const int hatch = P->scene == MR_PET_HATCH;
         const float cx = 640, cy = 180 + (hatch ? sinf(t * 30) * 3 : sinf(t * 3) * 3);
-        if (hatch) bear(cx, cy + 20, 9, EY_BIG, MO_O, 0, 0, C_WHITE, C_ORANGE, 0);
+        if (hatch) bear(cx, cy + 20, 9, EY_BIG, MO_O, 0, 0, C_WHITE, C_ORANGE, 0, 0);
         for (int j = -8; j < 9; ++j)
             for (int i = -7; i < 8; ++i) {
                 const float r = (float)(i * i) / 49 + (j < 0 ? (float)(j * j) / 64 : (float)(j * j) / 49);
@@ -1683,7 +1693,7 @@ static void scr_pet(const mr_ui_t* ui, int x, int w) {
     }
     if (P->scene == MR_PET_NAME) {   /* just hatched: name it */
         pet_head(P, 0, MR_W, "NAME YOUR BEAR", "UP TO 8 LETTERS", C_GREY);
-        bear(150, 150, 4, EY_HAPPY, MO_SMILE, -fabsf(sinf(t * 1.6f)) * 2, 0, C_WHITE, C_ORANGE, 0);
+        bear(150, 150, 4, EY_HAPPY, MO_SMILE, -fabsf(sinf(t * 1.6f)) * 2, 0, C_WHITE, C_ORANGE, 0, 0);
         const int n = (int)strlen(s->name);
         snprintf(buf, sizeof buf, "%s%s", s->name, n < MR_PET_NAME_MAX && ((int)(t * 2) & 1) ? "_" : n < MR_PET_NAME_MAX ? " " : "");
         text(640, 96, n ? buf : (((int)(t * 2) & 1) ? "_" : " "), 6, C_WHITE, AL_CENTER);
@@ -1722,6 +1732,7 @@ static void scr_pet(const mr_ui_t* ui, int x, int w) {
             if (recent) text(830, 270, g->msg, 4, g->good ? C_ORANGE : C_RED, AL_CENTER);
             else if (g->combo > 1) { snprintf(buf, sizeof buf, "COMBO X%d", g->combo < 5 ? g->combo : 5); text(830, 270, buf, 3, C_WHITE, AL_CENTER); }
             else text(830, 270, "TAP WHEN THE DOT HITS THE LINE", 3, C_WHITE, AL_CENTER);
+            text(40, 340, "BACK", 3, C_WHITE, AL_LEFT);
             text(830, 340, "IT GETS FASTER. A NEW LEVEL GIVES A HEART BACK", 3, C_GREY, AL_CENTER);
         }
         return;

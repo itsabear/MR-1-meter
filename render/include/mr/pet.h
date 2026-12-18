@@ -64,6 +64,7 @@ typedef struct {
     uint8_t  wash_mess;       /* the piles the wave is washing away */
     uint32_t now_s;           /* UTC seconds now; 0 = not known yet since power-on */
     float    now_frac;
+    float    ate;             /* what the last meal added: the body fills out over the meal */
     float    t;               /* animation clock, seconds */
     float    eat_t, clean_t, care_t, pat_t, light_t, clip_t, scene_t;   /* when each began (t); < 0 = not */
     uint8_t  music, in_tune, dimmed;   /* the studio, this tick */

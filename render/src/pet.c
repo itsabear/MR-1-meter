@@ -7,7 +7,7 @@
 #include <string.h>
 
 static void game_step(mr_pet_t* p, float dt);
-static void game_tap(mr_pet_t* p);
+static void game_tap(mr_pet_t* p, int x, int y);
 static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 static float off_body(const mr_pet_t* p, int x, int y);
 static float clampb(float v) { return v < -1 ? -1 : v > 1 ? 1 : v; }
@@ -306,7 +306,7 @@ void mr_pet_finger(mr_pet_t* p, int down, int x, int y, int size, uint32_t ms) {
         p->f_stroke = p->f_hurt = 0;
         p->f_speed = 0;
         p->swallow = 0;
-        if (p->on && p->scene == MR_PET_PLAY) { game_tap(p); p->swallow = 1; }   /* the game counts the touch as it lands; the tap comes when it lifts, too late */
+        if (p->on && p->scene == MR_PET_PLAY) { game_tap(p, x, y); p->swallow = 1; }   /* the game counts the touch as it lands; the tap comes when it lifts, too late */
         if (p->on && p->scene == MR_PET_HOME && s->stage != MR_PET_EGG && s->alive && !s->light) {   /* asleep: any touch wakes it */
             wake(p);
             p->swallow = 1;   /* and that is all this tap does; a stroke goes on to petting */
@@ -392,8 +392,23 @@ static void game_start(mr_pet_t* p) {
     p->wide = 1;
 }
 
-static void game_tap(mr_pet_t* p) {
+static void game_end(mr_pet_t* p) {
     mr_pet_game_t* g = &p->game;
+    g->over = 1;
+    g->over_t = p->t;
+    if (g->score > p->s.best) { p->s.best = g->score; g->record = 1; }
+    p->s.happy = clamp01(p->s.happy + (g->score > 3000 ? 0.5f : (float)g->score / 6000.0f + 0.1f));
+    p->s.energy = clamp01(p->s.energy - 0.12f);
+    p->dirty = 1;
+}
+
+static void game_tap(mr_pet_t* p, int x, int y) {
+    mr_pet_game_t* g = &p->game;
+    if (!g->over && x < 200 && y >= 310) {   /* BACK: what you scored still counts */
+        if (g->score) game_end(p);
+        p->scene = MR_PET_HOME;
+        return;
+    }
     if (g->over) { if (p->t - g->over_t > 0.8f) p->scene = MR_PET_HOME; return; }
     const float d = fabsf(g->pos - g->line_x);
     g->msg_t = p->t;
@@ -417,12 +432,7 @@ static void game_tap(mr_pet_t* p) {
         g->good = 0;
         snprintf(g->msg, sizeof g->msg, "MISS");
         if (--g->lives <= 0) {
-            g->over = 1;
-            g->over_t = p->t;
-            if (g->score > p->s.best) { p->s.best = g->score; g->record = 1; }
-            p->s.happy = clamp01(p->s.happy + (g->score > 3000 ? 0.5f : (float)g->score / 6000.0f + 0.1f));
-            p->s.energy = clamp01(p->s.energy - 0.12f);
-            p->dirty = 1;
+            game_end(p);
         }
     }
 }
@@ -441,7 +451,9 @@ static void feed(mr_pet_t* p, int berry) {
     p->sub = 0;
     p->eat_kind = (uint8_t)berry;
     p->eat_t = p->t;
+    p->ate = -p->s.full;
     p->s.full = clamp01(p->s.full + (berry ? 0.15f : 0.5f));
+    p->ate += p->s.full;
     if (berry) p->s.happy = clamp01(p->s.happy + 0.1f);
     p->dirty = 1;
 }
@@ -461,7 +473,7 @@ void mr_pet_touch(mr_pet_t* p, int what, int x, int y) {
     case MR_PET_AWAY: p->scene = (uint8_t)home_scene(p); return;
     case MR_PET_NAME: if (what == MR_PET_TAP || what == MR_PET_DOUBLE) name_key(p, x, y); return;
     case MR_PET_GRAVE: egg(s); s->unix_s = p->now_s; p->scene = MR_PET_HOME; p->dirty = 1; return;
-    case MR_PET_PLAY: if (p->swallow) p->swallow = 0; else if (what == MR_PET_TAP || what == MR_PET_DOUBLE) game_tap(p); return;
+    case MR_PET_PLAY: if (p->swallow) p->swallow = 0; else if (what == MR_PET_TAP || what == MR_PET_DOUBLE) game_tap(p, x, y); return;
     }
     if (s->stage == MR_PET_EGG) {   /* touch the egg: it warms, then hatches */
         if (what == MR_PET_TAP) { p->scene = MR_PET_WARM; p->scene_t = p->t; }
