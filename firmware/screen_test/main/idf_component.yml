@@ -1,0 +1,2 @@
+dependencies:
+  waveshare/esp32_p4_nano: "^2.0.0"

@@ -1,0 +1,19 @@
+CONFIG_IDF_TARGET="esp32p4"
+# The Waveshare 7.9" DSI driver needs ESP32-P4 chip revision 3.x
+CONFIG_ESP_REV_MIN_FULL=300
+CONFIG_BSP_LCD_TYPE_400_1280_7_9_INCH=y
+# the 400x1280 frame buffer lives in the NANO's 32 MB PSRAM
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_400=y
+# two screen buffers: draw into one while the other is shown (no tearing)
+CONFIG_BSP_LCD_DPI_BUFFER_NUMS=2
+# 1 ms tick: the per-frame yield to the idle task must be short
+CONFIG_FREERTOS_HZ=1000
+# MR Link: the NANO's USB-C is a CH343 USB-serial chip on UART0. Plugin data comes in there
+# at 2 Mbaud; the console (logs, the status line) goes out on it at the same speed
+CONFIG_ESP_CONSOLE_UART_CUSTOM=y
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=2000000
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y

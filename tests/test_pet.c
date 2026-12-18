@@ -1,0 +1,243 @@
+/* Pip: the rules over time, the catch-up, death, touches. */
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "mr/pet.h"
+
+#define T0 1800000000u   /* a real-looking UTC time */
+
+/* tap a key of the naming keyboard: a letter, or 26 DEL, 27 OK */
+static void press(mr_pet_t* p, int key) {
+    int x, y;
+    const char* l;
+    for (int i = 0; mr_pet_key(i, &x, &y, &l); ++i)
+        if (i == key || (key >= 'A' && l[0] == key && !l[1])) { mr_pet_touch(p, MR_PET_TAP, x + 10, y - 8); return; }
+    assert(0);
+}
+
+/* a finger on Pip: lands at (x, y), moves by (dx, dy) every 20 ms for n samples, lifts */
+static uint32_t now_ms = 1000;
+static void finger(mr_pet_t* p, int x, int y, int dx, int dy, int n, int size) {
+    mr_pet_finger(p, 1, x, y, size, now_ms);
+    for (int i = 0; i < n; ++i) {
+        now_ms += 20;
+        const int back = (i / 15) & 1;   /* to and fro */
+        x += back ? -dx : dx; y += back ? -dy : dy;
+        mr_pet_finger(p, 1, x, y, size, now_ms);
+        mr_pet_tick(p, 0.02f, 0, 0, 0, 0);
+    }
+    now_ms += 20;
+    mr_pet_finger(p, 0, x, y, 0, now_ms);
+    now_ms += 300;
+}
+
+static void hatch(mr_pet_t* p) {
+    mr_pet_init(p);
+    mr_pet_clock(p, T0);
+    mr_pet_toggle(p);
+    assert(p->on && p->scene == MR_PET_HOME && p->s.stage == MR_PET_EGG);
+    mr_pet_touch(p, MR_PET_TAP, 640, 200);          /* warm the egg */
+    assert(p->scene == MR_PET_WARM);
+    for (int i = 0; i < 80; ++i) mr_pet_tick(p, 0.1f, 0, 0, 0, 0);   /* 5 s warming, 2.2 s hatching */
+    assert(p->scene == MR_PET_NAME && p->s.stage == MR_PET_BABY && p->s.alive && !p->s.name[0]);
+    press(p, 'B'); press(p, 'E'); press(p, 'X'); press(p, 26); press(p, 'A'); press(p, 'R');   /* BEX, DEL, AR */
+    press(p, 27);                                                                               /* OK */
+    assert(p->scene == MR_PET_HOME && !strcmp(mr_pet_name(p), "BEAR") && strstr(p->note, "BEAR"));
+    for (int i = 0; i < 30; ++i) mr_pet_tick(p, 0.1f, 0, 0, 0, 0);   /* the hello fades */
+}
+
+int main(void) {
+    mr_pet_t p;
+
+    /* no time yet: Pip waits and nothing changes */
+    mr_pet_init(&p);
+    mr_pet_toggle(&p);
+    assert(p.scene == MR_PET_WAKING);
+    mr_pet_tick(&p, 100, 0, 0, 0, 0);
+    assert(p.scene == MR_PET_WAKING && p.s.unix_s == 0);
+
+    /* the rules: unfed 16 h is empty, sick after about 2 days, dead 4 days later */
+    hatch(&p);
+    mr_pet_save_t s = p.s;
+    s.full = 1; s.clean = 1; s.sick = 0;
+    mr_pet_advance(&s, 16);
+    assert(s.full == 0 && s.alive);
+    mr_pet_advance(&s, 32);
+    assert(s.sick >= 1 && s.alive);
+    mr_pet_advance(&s, 95);
+    assert(s.alive);
+    mr_pet_advance(&s, 2);
+    assert(!s.alive);
+
+    /* growth: kid on day 2, teen day 7, adult day 14 */
+    s = p.s;
+    for (int h = 0; h < 50; ++h) { s.full = 1; s.clean = 1; mr_pet_advance(&s, 1); }
+    assert(s.stage == MR_PET_KID);
+    for (int h = 0; h < 300; ++h) { s.full = 1; s.clean = 1; mr_pet_advance(&s, 1); }
+    assert(s.stage == MR_PET_ADULT && s.alive);
+
+    /* worn out: sleeps by itself, wakes rested */
+    s = p.s;
+    s.energy = 0.11f; s.full = 1;
+    mr_pet_advance(&s, 0.5f);
+    assert(!s.light && s.slept);
+    mr_pet_advance(&s, 6);
+    assert(s.light && !s.slept);
+
+    /* the catch-up: saved, the box off 30 hours, the time arrives */
+    hatch(&p);
+    const mr_pet_save_t saved = p.s;
+    mr_pet_t q;
+    mr_pet_init(&q);
+    mr_pet_load(&q, &saved);
+    mr_pet_toggle(&q);
+    assert(q.scene == MR_PET_WAKING);
+    mr_pet_clock(&q, saved.unix_s + 30 * 3600);
+    assert(q.scene == MR_PET_AWAY && q.log_n > 0 && q.s.alive);
+    assert(q.s.full == 0 && q.s.age_h > 29.9f);
+    assert(strstr(q.away, "1 D 6 H"));
+    int hungry = 0;
+    for (int i = 0; i < q.log_n; ++i) hungry |= strcmp(q.log[i], "GOT HUNGRY") == 0;
+    assert(hungry);
+    mr_pet_touch(&q, MR_PET_TAP, 600, 200);
+    assert(q.scene == MR_PET_HOME);
+
+    /* away for 10 days: Pip is gone; a touch on the grave starts an egg */
+    mr_pet_init(&q);
+    mr_pet_load(&q, &saved);
+    mr_pet_toggle(&q);
+    mr_pet_clock(&q, saved.unix_s + 10 * 86400);
+    assert(!q.s.alive);
+    mr_pet_touch(&q, MR_PET_TAP, 600, 200);   /* past the log */
+    assert(q.scene == MR_PET_GRAVE);
+    mr_pet_touch(&q, MR_PET_TAP, 600, 200);
+    assert(q.s.stage == MR_PET_EGG && q.scene == MR_PET_HOME);
+
+    /* care in wide: FEED -> HONEY fills, CLEAN, MEDS cure */
+    hatch(&p);
+    p.wide = 1;
+    p.s.full = 0.1f; p.s.clean = 0.05f; p.s.sick = 0.8f;
+    assert(mr_pet_mood(&p) == MR_MOOD_SICK);
+    mr_pet_touch(&p, MR_PET_TAP, 1200, 90);    /* FEED */
+    assert(p.sub);
+    mr_pet_touch(&p, MR_PET_TAP, 1200, 90);    /* HONEY */
+    assert(!p.sub && fabsf(p.s.full - 0.6f) < 1e-4f && mr_pet_mood(&p) == MR_MOOD_EAT);
+    mr_pet_touch(&p, MR_PET_TAP, 1200, 210);   /* CLEAN */
+    assert(p.s.clean == 1 && mr_pet_mess(&p.s) == 0 && p.wash_mess == 3);
+    mr_pet_touch(&p, MR_PET_TAP, 1200, 330);   /* MEDS */
+    assert(p.s.sick == 0);
+    mr_pet_touch(&p, MR_PET_TAP, 1200, 270);   /* LIGHT: off, asleep */
+    assert(!p.s.light && mr_pet_mood(&p) == MR_MOOD_SLEEP);
+    mr_pet_touch(&p, MR_PET_TAP, 600, 200);    /* a touch wakes it */
+    assert(p.s.light);
+    {   /* worn out and asleep: a finger landing wakes it, and it stays awake (it used to fall straight back asleep) */
+        p.s.light = 0; p.s.slept = 1; p.s.energy = 0.02f;
+        mr_pet_finger(&p, 1, 600, 200, 30, 0);
+        mr_pet_finger(&p, 0, 600, 200, 30, 60);
+        mr_pet_touch(&p, MR_PET_TAP, 600, 200);   /* the tap from the same touch: used up */
+        for (int i = 0; i < 600; ++i) mr_pet_tick(&p, 1.0f, 0, 0, 0, 0);   /* ten minutes */
+        assert(p.s.light && mr_pet_mood(&p) != MR_MOOD_SLEEP);
+    }
+
+    /* the game: a perfect hit scores, misses cost lives, three and it's over */
+    mr_pet_touch(&p, MR_PET_TAP, 1200, 150);   /* PLAY */
+    assert(p.scene == MR_PET_PLAY && p.game.lives == 3);
+    p.game.pos = p.game.line_x;
+    mr_pet_touch(&p, MR_PET_TAP, 600, 200);
+    assert(p.game.score == 100 && p.game.combo == 1);
+    for (int i = 0; i < 3; ++i) { p.game.pos = p.game.line_x + 200; mr_pet_touch(&p, MR_PET_TAP, 600, 200); }
+    assert(p.game.over && p.s.best == 100);
+
+    /* studio: a clip scares it, music makes a teen grumble out loud */
+    hatch(&p);
+    mr_pet_tick(&p, 0.02f, 0, 1, 0, 0);
+    assert(mr_pet_mood(&p) == MR_MOOD_SCARED);
+    const char *a, *b;
+    assert(mr_pet_speech(&p, MR_MOOD_SCARED, 0, &a, &b) == 2 && *a);
+    for (int i = 0; i < 150; ++i) mr_pet_tick(&p, 0.02f, 1, 0, 0, 0);
+    p.s.stage = MR_PET_TEEN;
+    assert(mr_pet_mood(&p) == MR_MOOD_DANCE && mr_pet_speech(&p, MR_MOOD_DANCE, 0, &a, &b) == 1);
+
+    /* half screen: swipe up is a berry, double-tap goes full screen */
+    p.wide = 0;
+    const float f0 = p.s.full;
+    mr_pet_touch(&p, MR_PET_SWIPE_UP, 300, 200);
+    assert(p.s.full > f0);
+    mr_pet_touch(&p, MR_PET_DOUBLE, 300, 200);
+    assert(p.wide);
+
+    /* petting: a slow stroke over Pip makes it purr, and it likes you more; the stroke is no berry swipe */
+    hatch(&p);
+    float cx, base, pp;
+    mr_pet_where(&p, &cx, &base, &pp);
+    const int bx = (int)cx - 40, by = (int)(base - 8 * pp);
+    float bond0 = p.s.bond, full0;
+    p.s.light = 0; p.s.slept = 1;   /* stroked while asleep: it wakes, and purrs */
+    finger(&p, bx, by, 3, 0, 60, 20);
+    assert(p.s.light);
+    assert(p.s.bond > bond0 && p.stroke_s > 0.5f);
+    mr_pet_tick(&p, 0.1f, 0, 0, 0, 0);
+    assert(mr_pet_mood(&p) == MR_MOOD_PURR);
+    full0 = p.s.full;
+    mr_pet_touch(&p, MR_PET_SWIPE_UP, bx, by);
+    assert(p.s.full == full0);
+    for (int i = 0; i < 30; ++i) mr_pet_tick(&p, 0.1f, 0, 0, 0, 0);
+    assert(mr_pet_mood(&p) != MR_MOOD_PURR);
+
+    /* a fast slap through Pip is a hit: it hurts, it likes you less */
+    bond0 = p.s.bond;
+    finger(&p, (int)(cx - 15 * pp), by, 60, 0, 3, 20);   /* starts beside Pip, swipes through it */
+    assert(mr_pet_mood(&p) == MR_MOOD_HURT && p.s.bond < bond0 - 0.15f);
+    assert(mr_pet_speech(&p, MR_MOOD_HURT, 0, &a, &b) == 1 && !strcmp(a, p.note));
+
+    /* a press much bigger than the usual gentle taps is a hit too */
+    for (int i = 0; i < 40; ++i) mr_pet_tick(&p, 0.1f, 0, 0, 0, 0);
+    for (int i = 0; i < 5; ++i) { finger(&p, bx, by, 0, 0, 3, 20); mr_pet_touch(&p, MR_PET_TAP, bx, by); }
+    assert(mr_pet_mood(&p) != MR_MOOD_HURT);
+    bond0 = p.s.bond;
+    finger(&p, bx, by, 0, 0, 3, 60);
+    assert(mr_pet_mood(&p) == MR_MOOD_HURT && p.s.bond < bond0);
+    /* touches off Pip's body are neither */
+    for (int i = 0; i < 40; ++i) mr_pet_tick(&p, 0.1f, 0, 0, 0, 0);
+    finger(&p, bx + 600, 20, 60, 0, 3, 60);
+    assert(mr_pet_mood(&p) != MR_MOOD_HURT);
+
+    /* hit it enough and it won't take a berry from you, play, or enjoy a pat; gentle petting wins it back slowly */
+    p.s.bond = -0.6f;
+    full0 = p.s.full;
+    mr_pet_touch(&p, MR_PET_SWIPE_UP, bx, by);
+    assert(p.s.full == full0 && !strcmp(p.note, "NO!"));   /* a baby says no */
+    p.wide = 1;
+    mr_pet_touch(&p, MR_PET_TAP, 1200, 150);   /* PLAY */
+    assert(p.scene == MR_PET_HOME);
+    const float pat0 = p.pat_t;
+    mr_pet_touch(&p, MR_PET_TAP, 600, 200);
+    assert(p.pat_t == pat0);
+    mr_pet_where(&p, &cx, &base, &pp);
+    bond0 = p.s.bond;
+    for (int i = 0; i < 40; ++i) mr_pet_tick(&p, 0.1f, 0, 0, 0, 0);
+    finger(&p, (int)cx - 40, (int)(base - 8 * pp), 3, 0, 60, 20);
+    assert(p.s.bond > bond0 && mr_pet_mood(&p) != MR_MOOD_PURR);
+    assert(mr_pet_speech(&p, MR_MOOD_OK, 0, &a, &b) == 3 && mr_pet_speech(&p, MR_MOOD_DANCE, 0, &a, &b) == 3);   /* wary, music or not */
+
+    /* an older save (no name, no bond) loads, and the pet gets named first */
+    mr_pet_save_t old = p.s;
+    old.bond = 0;
+    memset(old.name, 0, sizeof old.name);
+    mr_pet_t q2;
+    mr_pet_init(&q2);
+    mr_pet_load(&q2, &old);
+    mr_pet_clock(&q2, old.unix_s + 60);
+    mr_pet_toggle(&q2);
+    assert(q2.scene == MR_PET_NAME && !strcmp(mr_pet_name(&q2), "PIP"));
+    press(&q2, 27);   /* OK with nothing typed: PIP */
+    assert(q2.scene == MR_PET_HOME && !strcmp(q2.s.name, "PIP"));
+    old.name[0] = 'x';   /* not a name */
+    mr_pet_load(&q2, &old);
+    assert(!q2.s.name[0]);
+
+    puts("pet: ok");
+    return 0;
+}
