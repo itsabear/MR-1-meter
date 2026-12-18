@@ -58,9 +58,10 @@ static void panel_light(int on)
 
 static volatile int box_wide;         // WIDE as the plugin last sent it: a tap then picks no window
 static volatile int pet_on, pet_full; // Pip shown; on the whole screen (else its left half): touches there stay on the box
+static volatile float summon_x, summon_y;   // the middle of those fingers, picture pixels
 static volatile float summon;         // the three-finger hold toward Pip, 0..1 (toucher task)
 typedef struct { int what, x, y, size; uint32_t ms; } pet_ev_t;   // what: an MR_PET_ touch, -1 show / hide Pip, PET_RAW a finger sample
-enum { PET_RAW_DOWN = 100, PET_RAW_UP, UI_TOUCH };   // UI_TOUCH: a gesture for mr_ui_touch, x = event, y = arg
+enum { PET_RAW_DOWN = 100, PET_RAW_UP, UI_TOUCH, PET_SIDE };   // PET_SIDE: a sideways swipe on Pip's part, x = the knob's step   // UI_TOUCH: a gesture for mr_ui_touch, x = event, y = arg
 static QueueHandle_t pet_q;           // toucher -> main loop: Pip's touches and the tap controls, applied with the rest of the UI
 static volatile int64_t touched_us;   // last touch (toucher task), for the screen-off timer
 
@@ -190,7 +191,14 @@ static void toucher(void* arg)
         // a gesture that starts on Pip is Pip's: taps there always count (so WIDE off), and it never reaches the plugin
         const int pip = pet_on && g.down && (pet_full || g.x0 < MR_W / 2);
         const int k = mr_touch_feed(&g, ms, n, touch_x, touch_y, pip ? 0 : box_wide, ev);
-        summon = mr_touch_charge(&g, ms);
+        const float charge = mr_touch_charge(&g, ms);
+        if (charge > 0) {   // kept after it ends: the burst is there too
+            float sx = 0, sy = 0;
+            for (int i = 0; i < n; i++) sx += pt[i].x, sy += pt[i].y;
+            summon_x = (4095 - sx / n) * (MR_W - 1) / 4095;
+            summon_y = (4095 - sy / n) * (MR_H - 1) / 4095;
+        }
+        summon = charge;
         for (int i = 0; i < k; i++) {
             pet_ev_t pe = {-2, g.x0, g.y0, 0, ms};
             if (ev[i].ev == MR_EV_PET) pe.what = -1;
@@ -198,7 +206,8 @@ static void toucher(void* arg)
             else if (ev[i].ev == MR_EV_TAP) pe.what = MR_PET_TAP;
             else if (ev[i].ev == MR_EV_KEY_DOWN && ev[i].arg == MR_KEY_WIDE) pe.what = MR_PET_DOUBLE;
             else if (ev[i].ev == MR_EV_PUSH) pe.what = g.y < g.y0 ? MR_PET_SWIPE_UP : MR_PET_SWIPE_DOWN;
-            if (pe.what != -2) xQueueSend(pet_q, &pe, 0);   // HOLD, RESET, the knob: nothing on Pip
+            else if (ev[i].ev == MR_EV_TURN) pe.what = PET_SIDE, pe.x = ev[i].arg;
+            if (pe.what != -2) xQueueSend(pet_q, &pe, 0);   // HOLD, RESET: nothing on Pip
         }
         vTaskDelay(pdMS_TO_TICKS(10));   // as fast as the chip reports
     }
@@ -283,6 +292,7 @@ void app_main(void)
         // but each one ticks the UI so the history keeps its pace
         int fresh = 0, n, act = 0;
         ui.summon = summon;
+        ui.sum_x = summon_x, ui.sum_y = summon_y;
         while ((n = uart_read_bytes(UART_NUM_0, chunk, sizeof chunk, 0)) > 0) {
             const uint8_t* p = chunk;
             size_t left = (size_t)n;
@@ -302,6 +312,7 @@ void app_main(void)
                 mr_touch_ev_t set[3];
                 for (int i = 0, k = mr_ui_touch(&ui, pe.x, pe.y, set); i < k; i++) printf("mr1 ui: %d %d\n", set[i].ev, set[i].arg);
             } else if (pe.what == PET_RAW_DOWN || pe.what == PET_RAW_UP) mr_pet_finger(&ui.pet, pe.what == PET_RAW_DOWN, pe.x, pe.y, pe.size, pe.ms);
+            else if (pe.what == PET_SIDE) { if (mr_pet_side(&ui.pet)) printf("mr1 ui: %d %d\n", MR_EV_TURN, pe.x); }
             else if (pe.what < 0) mr_ui_pet_toggle(&ui);
             else mr_pet_touch(&ui.pet, pe.what, pe.x, pe.y);
             ui.quiet_s = 0;   // a touch: full brightness again

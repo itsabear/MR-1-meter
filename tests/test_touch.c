@@ -1,5 +1,6 @@
 /* touch gestures -> key and knob events */
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "mr/render.h"
@@ -91,9 +92,14 @@ int main(void) {
         ui.wide = 1;
         mr_ui_pet_toggle(&ui);
         assert(ui.pet.on && mr_pet_full(&ui.pet) && ui.sum_full);
-        ui.summon = 0.9f;   /* held: it builds and shakes; let go: it settles */
+        ui.summon = 0.9f, ui.sum_x = 1000, ui.sum_y = 250;   /* held: it builds and shakes, dots circling the fingers; let go: it settles */
         for (int i = 0; i < 30; ++i) mr_ui_tick(&ui, NULL, 1.0f / 60);
         assert(ui.sum_p > 0.7f);
+        {
+            float mx = 0; int n = 0;
+            for (int i = 0; i < MR_SUM_DOTS; ++i) if (ui.sum_dot[i].life < ui.sum_dot[i].max && !ui.sum_dot[i].out) mx += ui.sum_dot[i].x, ++n;
+            assert(n > 10 && fabsf(mx / (float)n - 1000) < 150);
+        }
         ui.summon = 0;
         for (int i = 0; i < 60; ++i) mr_ui_tick(&ui, NULL, 1.0f / 60);
         assert(ui.sum_p == 0.0f && ui.sum_kick == 0.0f && ui.sum_dx == 0 && ui.sum_dy == 0);

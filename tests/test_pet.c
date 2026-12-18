@@ -135,13 +135,33 @@ int main(void) {
     p.s.energy = 0.4f;
     mr_pet_touch(&p, MR_PET_TAP, 1200, 270);   /* tired: light off, asleep */
     assert(!p.s.light && mr_pet_mood(&p) == MR_MOOD_SLEEP);
-    mr_pet_touch(&p, MR_PET_TAP, 600, 200);    /* a touch wakes it */
+    {   /* double-tap, swipes, a still hold: it sleeps on, and the meters come back */
+        mr_pet_t q = p;
+        q.link = 1;
+        mr_pet_touch(&q, MR_PET_TAP, 600, 200);
+        for (int i = 0; i < 10; ++i) mr_pet_tick(&q, 0.03f, 0, 0, 0, 0);
+        mr_pet_touch(&q, MR_PET_DOUBLE, 600, 200);
+        for (int i = 0; i < 60; ++i) mr_pet_tick(&q, 0.03f, 0, 0, 0, 0);
+        assert(!q.s.light && !q.wide && !mr_pet_full(&q));
+        assert(mr_pet_side(&q) == 1 && !q.s.light);   /* beside a meter: the swipe turns it */
+        q.wide = 1;
+        finger(&q, 560, 200, 20, 0, 10, 20);          /* a quick swipe, right across it */
+        assert(mr_pet_side(&q) == 0 && !q.wide && !q.s.light);
+        q.wide = 1;
+        finger(&q, 600, 200, 0, 0, 100, 20);          /* held still */
+        assert(!q.s.light);
+        mr_pet_toggle(&q);
+        assert(!q.on && !q.s.light);
+    }
+    mr_pet_touch(&p, MR_PET_TAP, 600, 200);    /* one tap wakes it, once it can't be a double */
+    assert(!p.s.light);
+    for (int i = 0; i < 15; ++i) mr_pet_tick(&p, 0.03f, 0, 0, 0, 0);
     assert(p.s.light);
-    {   /* worn out and asleep: a finger landing wakes it, and it stays awake (it used to fall straight back asleep) */
+    {   /* worn out and asleep: a tap wakes it, and it stays awake (it used to fall straight back asleep) */
         p.s.light = 0; p.s.slept = 1; p.s.energy = 0.02f;
         mr_pet_finger(&p, 1, 600, 200, 30, 0);
         mr_pet_finger(&p, 0, 600, 200, 30, 60);
-        mr_pet_touch(&p, MR_PET_TAP, 600, 200);   /* the tap from the same touch: used up */
+        mr_pet_touch(&p, MR_PET_TAP, 600, 200);   /* the tap from that touch */
         for (int i = 0; i < 600; ++i) mr_pet_tick(&p, 1.0f, 0, 0, 0, 0);   /* ten minutes */
         assert(p.s.light && mr_pet_mood(&p) != MR_MOOD_SLEEP);
     }

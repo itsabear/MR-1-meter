@@ -7,6 +7,7 @@
 #include <string.h>
 
 static void game_step(mr_pet_t* p, float dt);
+static void wake(mr_pet_t* p);
 static void game_tap(mr_pet_t* p, int x, int y);
 static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 static float off_body(const mr_pet_t* p, int x, int y);
@@ -37,7 +38,7 @@ void mr_pet_init(mr_pet_t* p) {
     memset(p, 0, sizeof *p);
     egg(&p->s);
     p->eat_t = p->clean_t = p->care_t = p->pat_t = p->light_t = p->clip_t = -99;
-    p->purr_t = p->hit_t = p->note_t = -99;
+    p->purr_t = p->hit_t = p->note_t = p->wake_t = -99;
 }
 
 void mr_pet_load(mr_pet_t* p, const mr_pet_save_t* s) {
@@ -199,6 +200,7 @@ void mr_pet_tick(mr_pet_t* p, float dt, int music, int clip, int in_tune, int di
         return;
     }
     game_step(p, dt);
+    if (p->wake_t >= 0 && p->t - p->wake_t > 0.4f) { p->wake_t = -99; if (p->s.alive && !p->s.light) wake(p); }
     {   /* leans into a hand on it (away from one it doesn't trust), squashes a little, springs back */
         float cx, base, pp;
         mr_pet_where(p, &cx, &base, &pp);
@@ -234,6 +236,7 @@ void mr_pet_tick(mr_pet_t* p, float dt, int music, int clip, int in_tune, int di
 
 void mr_pet_toggle(mr_pet_t* p) {
     p->on = !p->on;
+    p->wake_t = -99;
     p->sub = 0;
     if (!p->on) return;
     p->wide = 0;
@@ -307,11 +310,7 @@ void mr_pet_finger(mr_pet_t* p, int down, int x, int y, int size, uint32_t ms) {
         p->f_speed = 0;
         p->swallow = 0;
         if (p->on && p->scene == MR_PET_PLAY) { game_tap(p, x, y); p->swallow = 1; }   /* the game counts the touch as it lands; the tap comes when it lifts, too late */
-        if (p->on && p->scene == MR_PET_HOME && s->stage != MR_PET_EGG && s->alive && !s->light) {   /* asleep: any touch wakes it */
-            wake(p);
-            p->swallow = 1;   /* and that is all this tap does; a stroke goes on to petting */
-        }
-        p->f_body = p->on && p->scene == MR_PET_HOME && s->stage != MR_PET_EGG && s->alive && s->light && e <= 4;   /* twice its size */
+        p->f_body = p->on && p->scene == MR_PET_HOME && s->stage != MR_PET_EGG && s->alive && e <= 4;   /* twice its size */
         p->f_land = p->f_in = e <= 1;
         p->f_t0 = p->f_ms = ms;
         p->f_x = (float)x; p->f_y = p->f_y0 = (float)y;
@@ -332,6 +331,10 @@ void mr_pet_finger(mr_pet_t* p, int down, int x, int y, int size, uint32_t ms) {
         if (!p->f_body || p->f_hurt) return;
         const int on = off_body(p, x, y) <= 1.6f;
         p->f_in |= on;
+        if (!s->light) {   /* asleep: swipes and holds let it sleep, a proper rub wakes it */
+            if (!on || held < 0.7f || p->f_path < 60 || p->f_speed < 80) return;
+            wake(p);
+        }
         /* the GT911 gives the contact's size, not force: a press much bigger than your usual gentle ones is a hit */
         const float k = p->f_stroke ? 2.5f : 1.8f;
         const int hard = p->f_land && p->soft_n >= 4 && p->f_peak > p->soft * k && p->f_peak > p->soft + 10;
@@ -342,7 +345,7 @@ void mr_pet_finger(mr_pet_t* p, int down, int x, int y, int size, uint32_t ms) {
         return;
     }
     p->f_down = 0;   /* lifts */
-    if (!p->f_body || p->f_hurt) return;
+    if (!p->f_body || p->f_hurt || !s->light) return;
     if (p->f_land && p->f_peak > 0) {   /* learn what a gentle touch is */
         const float n = p->soft_n < 8 ? ++p->soft_n : 8;
         p->soft += (p->f_peak - p->soft) / n;
@@ -464,6 +467,14 @@ static void berry(mr_pet_t* p) {
     p->s.bond = clampb(p->s.bond + 0.02f);
 }
 
+int mr_pet_side(mr_pet_t* p) {
+    if (p->swallow) { p->swallow = 0; return 0; }   /* it was petting */
+    if (!p->on || p->scene != MR_PET_HOME) return 0;
+    if (!p->wide) return !mr_pet_full(p);
+    p->wide = p->sub = 0;
+    return 0;
+}
+
 void mr_pet_touch(mr_pet_t* p, int what, int x, int y) {
     mr_pet_save_t* s = &p->s;
     if (!p->on) return;
@@ -480,9 +491,9 @@ void mr_pet_touch(mr_pet_t* p, int what, int x, int y) {
         return;
     }
     if (p->swallow) { p->swallow = 0; return; }   /* the touch was a stroke or a hit, not a tap or a swipe */
-    if (what == MR_PET_DOUBLE) { p->wide = !p->wide; p->sub = 0; return; }
-    if (!s->light) {   /* asleep: a touch turns the light on */
-        if (what == MR_PET_TAP) wake(p);
+    if (what == MR_PET_DOUBLE) { p->wake_t = -99; p->wide = !p->wide; p->sub = 0; return; }
+    if (!s->light) {   /* asleep: it stirs, and wakes unless a second tap makes it a double (mr_pet_tick) */
+        if (what == MR_PET_TAP) p->wake_t = p->t;
         return;
     }
     if (!p->wide) {   /* half: tap = a pat, swipe up = a berry */

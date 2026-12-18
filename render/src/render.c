@@ -107,9 +107,9 @@ static float sum_rand(mr_ui_t* ui) {
     ui->sum_rng = ui->sum_rng * 1664525u + 1013904223u;
     return (float)(ui->sum_rng >> 8) / 16777216.0f;
 }
-static void sum_where(const mr_ui_t* ui, float* tx, float* ty, float* sx) {   /* where Pip stands; dots orbit wider sideways */
-    *tx = ui->sum_full ? 620.0f : 320.0f;
-    *ty = ui->sum_full ? 190.0f : 150.0f;
+static void sum_where(const mr_ui_t* ui, float* tx, float* ty, float* sx) {   /* under the fingers; dots orbit wider sideways */
+    *tx = ui->sum_x;
+    *ty = ui->sum_y;
     *sx = ui->sum_full ? 1.4f : 1.0f;
 }
 static void sum_tick(mr_ui_t* ui, float dt) {
@@ -1393,7 +1393,7 @@ static void pet_draw(const mr_pet_t* P, float cx, float base, float p, int m, in
     case MR_MOOD_MESS: eyes = EY_SIDE; mouth = MO_FLAT; break;
     case MR_MOOD_SULK: eyes = EY_SIDE; mouth = MO_FROWN; break;
     case MR_MOOD_SCARED: eyes = EY_BIG; mouth = MO_O; break;
-    case MR_MOOD_SLEEP: eyes = EY_CLOSED; mouth = MO_FLAT; break;
+    case MR_MOOD_SLEEP: eyes = P->wake_t >= 0 ? EY_OPEN : EY_CLOSED; mouth = MO_FLAT; break;
     case MR_MOOD_PURR: eyes = EY_HAPPY; mouth = MO_SMILE; break;
     case MR_MOOD_HURT: eyes = t - P->hit_t < 0.5f ? EY_BIG : EY_SAD; mouth = t - P->hit_t < 0.5f ? MO_O : MO_FROWN; break;
     case MR_MOOD_OK: if (P->s.bond < -0.3f) { eyes = EY_SIDE; mouth = MO_FLAT; } break;   /* wary of you */
@@ -1614,7 +1614,7 @@ static void say_of(int m, const char** s, rgb_t* c) {
     case MR_MOOD_MESS: *s = "ICK"; *c = C_ORANGE; break;
     case MR_MOOD_SULK: *s = "BORED. PLAY WITH ME"; *c = C_GREY; break;
     case MR_MOOD_SCARED: *s = "EEK! CLIPPING"; *c = C_ORANGE; break;
-    case MR_MOOD_SLEEP: *s = "SLEEPING * TOUCH TO WAKE"; *c = C_DG; break;
+    case MR_MOOD_SLEEP: *s = "SLEEPING * TAP TO WAKE"; *c = C_DG; break;
     default: *s = "ALL GOOD"; *c = C_GREY; break;
     }
 }
@@ -1987,7 +1987,7 @@ static void summon_draw(const mr_ui_t* ui) {
     float tx, ty, sx;
     sum_where(ui, &tx, &ty, &sx);
     if (e > 0) {
-        wash(0, w, C_BG, 0.55f * e);
+        wash(0, MR_W, C_BG, 0.55f * e);
         const float R = 40.0f + 120.0f * e;
         for (int j = (int)(ty - R); j <= (int)(ty + R); ++j) {
             if (j < clip_y0 || j >= clip_y1) continue;

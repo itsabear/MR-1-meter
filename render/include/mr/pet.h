@@ -83,6 +83,7 @@ typedef struct {
     float    lean, press;     /* towards the hand -1..1; a hand on it 0..1 */
     float    hit_dir;         /* the way a hit throws it */
     float    purr_t, hit_t, note_t;
+    float    wake_t;          /* asleep, and tapped then: wakes in a moment; < 0 = not */
     char     note[28];        /* a line Pip says right now (a refusal, a greeting), over the usual ones */
     uint8_t  note_col;
 } mr_pet_t;
@@ -93,6 +94,8 @@ void mr_pet_clock(mr_pet_t* p, uint32_t unix_s);         /* the time, from the p
 void mr_pet_advance(mr_pet_save_t* s, float hours);      /* needs, growth and death over some hours */
 void mr_pet_toggle(mr_pet_t* p);
 void mr_pet_touch(mr_pet_t* p, int what, int x, int y);  /* x, y in picture pixels */
+/* a sideways swipe on Pip's part, not a stroke: full screen, the meter comes back beside it; else 1: turn that meter */
+int  mr_pet_side(mr_pet_t* p);
 /* every touch sample on Pip's part of the screen: down, where, the contact's size (the GT911's), when */
 void mr_pet_finger(mr_pet_t* p, int down, int x, int y, int size, uint32_t ms);
 const char* mr_pet_name(const mr_pet_t* p);   /* its name, or PIP */

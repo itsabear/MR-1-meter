@@ -92,8 +92,9 @@ typedef struct {
     uint8_t  bar_win;                          /* the HOLD / RESET / WIDE row under a window while bar_s > 0, */
     float    menu_s, bar_s, press_s;           /* seconds left of each; the RESET button held (< 0: not) */
     float    summon;                           /* set by the box: how far the three-finger hold is (0..1; 0 when not held) */
+    float    sum_x, sum_y;                     /* set by the box with it: the middle of the fingers, picture pixels */
     float    sum_p, sum_kick, sum_flash;       /* calling Pip: the build-up, the kick, seconds since the burst */
-    uint8_t  sum_full;                         /* where it happens: the whole screen, or the left half */
+    uint8_t  sum_full;                         /* where Pip comes: the whole screen, or the left half */
     int8_t   sum_dx, sum_dy;                   /* this frame's shake */
     uint32_t sum_rng;
     struct { float x, y, a, r, spin, vx, vy, life, max, sz; uint8_t white, out; } sum_dot[MR_SUM_DOTS];
